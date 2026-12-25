@@ -29,7 +29,7 @@ import {
   parseImport,
   prepareImport,
   contentEquals,
-} from './core.js';
+} from './core.js?v=mpoint2';
 const $ = (s) => document.querySelector(s),
   esc = (s) =>
     String(s ?? '').replace(
@@ -132,7 +132,7 @@ async function start() {
       renderLogin('Нет подключения к базе.');
       return;
     }
-    backend = await import('./firebase-backend.js');
+    backend = await import('./firebase-backend.js?v=mpoint2');
     await backend.connect((s) => {
       const old = state,
         oldRole = JSON.stringify(old.member),
