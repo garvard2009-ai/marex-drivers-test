@@ -1,5 +1,5 @@
-// Firebase-generated Web SDK configuration for the independent Marex Drivers Test project.
-// This is not a service-account key. Access is enforced by Firestore security rules.
+// Existing test project's public web SDK config. V2 adapter uses ONLY marexV2* collections.
+// Not a service-account key: real data protected by composite Firestore rules.
 export const firebaseConfig = {
   apiKey: "AIzaSyBhyEM795wpOesSM9a2CXE7-0gXapEZNfw",
   authDomain: "marex-drivers-test.firebaseapp.com",
