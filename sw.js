@@ -1,16 +1,16 @@
-const CACHE = 'marex-v2-isolated-shell-20261225-mpoint-1',
+const CACHE = 'marex-v2-isolated-shell-20261225-mpoint-2',
   SHELL = [
     './',
     './index.html',
-    './style.css',
-    './app.js',
-    './core.js',
-    './firebase-backend.js',
+    './style.css?v=mpoint2',
+    './app.js?v=mpoint2',
+    './core.js?v=mpoint2',
+    './firebase-backend.js?v=mpoint2',
     './firebase-config.js',
-    './manifest.webmanifest',
+    './manifest.webmanifest?v=mpoint2',
     './truck.jpg',
-    './icon-192.png',
-    './icon-512.png',
+    './icon-192.png?v=mpoint2',
+    './icon-512.png?v=mpoint2',
     './leaflet.js',
     './leaflet.css',
   ];
@@ -45,7 +45,7 @@ self.addEventListener('fetch', (e) => {
     return;
   if (e.request.mode === 'navigate')
     e.respondWith(
-      fetch(e.request).catch(() =>
+      fetch(e.request, {cache:'no-cache'}).catch(() =>
         caches
           .open(CACHE)
           .then((c) => c.match('./index.html'))
@@ -54,7 +54,7 @@ self.addEventListener('fetch', (e) => {
     );
   else if (assets.has(u.href))
     e.respondWith(
-      fetch(e.request).catch(() =>
+      fetch(e.request, {cache:'no-cache'}).catch(() =>
         caches
           .open(CACHE)
           .then((c) => c.match(e.request))
