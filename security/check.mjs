@@ -37,9 +37,18 @@ try {
   const ref = (db, name) => doc(db, "marexV2" + name);
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
-    await setDoc(ref(db, "System/owner"), { uid: "o" });
     for (const [id, role, permissions] of [
-      ["a", "admin", { moderate: true, users: true }],
+      [
+        "a",
+        "admin",
+        {
+          moderate: true,
+          users: true,
+          publish: true,
+          remove: true,
+          transfer: true,
+        },
+      ],
       ["d", "contributor", {}],
       ["f", "contributor", { until: Date.now() + 60000 }],
       ["v", "viewer", {}],
@@ -63,15 +72,17 @@ try {
   await assertFails(setDoc(ref(a, "System/layers"), layers));
   await assertSucceeds(setDoc(ref(o, "System/layers"), layers));
   const c = {
+      ...(await import("../core.js")).blankContent(),
       name: "Test",
       category: "Парковки",
       notes: "",
       lat: 42,
       lng: 12,
-      facilityStatus: {},
     },
     time = serverTimestamp();
   const r = {
+    comment: "",
+    authorName: "Пользователь",
     after: c,
     before: null,
     authorUid: "d",
@@ -94,6 +105,8 @@ try {
   await assertFails(setDoc(ref(d, "Points/test"), { content: c }));
   await assertFails(updateDoc(ref(d, "Requests/t"), { status: "approved" }));
   const actor = {
+      actorName: "Пользователь",
+      reason: "",
       actorUid: "a",
       actorEmail: "a@example.invalid",
       createdAt: time,
@@ -102,6 +115,7 @@ try {
   const batch = writeBatch(a);
   batch.set(ref(a, "History/evt"), {
     ...actor,
+    authorEmail: r.authorEmail,
     requestId: "t",
     kind: "approve",
     pointId: "test",
@@ -114,6 +128,10 @@ try {
     status: "approved",
   });
   batch.set(ref(a, "Points/test"), {
+    createdAt: (await getDoc(ref(a, "Requests/t"))).data().createdAt,
+    authorName: r.authorName,
+    updatedByName: r.authorName,
+    source: { id: "", layer: "", originalText: "", meta: {}, legacy: {} },
     content: published,
     updatedAt: time,
     updatedByUid: "a",
@@ -125,6 +143,92 @@ try {
   });
   await assertSucceeds(batch.commit());
   await assertFails(updateDoc(ref(a, "Requests/t"), { status: "rejected" }));
+  const inv = {
+    email: "x@example.invalid",
+    role: "contributor",
+    permissions: {
+      users: false,
+      transfer: false,
+      moderate: false,
+      add: false,
+      edit: true,
+      until: 0,
+    },
+    uid: "",
+    name: "",
+    lastSeen: null,
+    updatedAt: time,
+    updatedBy: "o",
+  };
+  const path = "Invites/" + inv.email;
+  await assertSucceeds(setDoc(ref(o, path), inv));
+  await assertFails(
+    setDoc(ref(a, path), {
+      ...inv,
+      updatedBy: "a",
+      permissions: { ...inv.permissions, add: true },
+    }),
+  );
+  await assertSucceeds(
+    setDoc(ref(a, path), {
+      ...inv,
+      updatedBy: "a",
+      permissions: { ...inv.permissions, until: Date.now() + 10000 },
+    }),
+  );
+  await assertFails(
+    setDoc(ref(a, path), { ...inv, updatedBy: "a", role: "admin" }),
+  );
+  const edit = {
+    ...r,
+    kind: "edit",
+    before: published,
+    after: c,
+    baseVersion: 1,
+  };
+  await assertSucceeds(setDoc(ref(d, "Requests/edit"), edit));
+  const approved = writeBatch(a);
+  approved.set(ref(a, "History/evt2"), {
+    ...actor,
+    authorEmail: r.authorEmail,
+    requestId: "edit",
+    kind: "approve",
+    pointId: "test",
+    public: true,
+    before: published,
+    after: c,
+  });
+  approved.update(ref(a, "Requests/edit"), {
+    decision: { ...actor, eventId: "evt2" },
+    status: "approved",
+  });
+  approved.update(ref(a, "Points/test"), {
+    content: c,
+    updatedAt: time,
+    updatedByUid: "a",
+    lastEventId: "evt2",
+    version: 2,
+  });
+  await assertSucceeds(approved.commit());
+  await assertSucceeds(
+    setDoc(ref(d, "Requests/rej"), { ...r, pointId: "other" }),
+  );
+  const rejected = writeBatch(a);
+  rejected.set(ref(a, "History/evt3"), {
+    ...actor,
+    authorEmail: r.authorEmail,
+    requestId: "rej",
+    kind: "reject",
+    pointId: "other",
+    public: false,
+    before: null,
+    after: c,
+  });
+  rejected.update(ref(a, "Requests/rej"), {
+    decision: { ...actor, eventId: "evt3" },
+    status: "rejected",
+  });
+  await assertSucceeds(rejected.commit());
   console.log(
     "PASS roles, freeze, layers, submit, corrected approval, repeated decision",
   );

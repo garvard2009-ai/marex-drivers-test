@@ -247,8 +247,8 @@ export async function connect(onState) {
         return;
       }
       try {
-        const proof = await getDocFromServer(doc(db, V2_COLLECTIONS.system, 'owner'));
-        if (!proof.exists()) throw Object.assign(Error('Владелец не задан'), { code: 'permission-denied' });
+        // Only the verified owner can get this path, even when the document is absent.
+        await getDocFromServer(doc(db, V2_COLLECTIONS.system, 'owner'));
         setMember({ role: 'owner', permissions: { users: true, moderate: true, transfer: true } }, rev);
         return;
       } catch (e) {
