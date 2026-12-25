@@ -1,97 +1,2184 @@
-import {firebaseConfig} from './firebase-config.js';
-import {LAYERS,LAYER_NAMES,RADII,FACILITIES,TRI,TRI_LABEL,FEE_MODES,CURRENCIES,ROLE_LABEL,rights,emptyPerm,isParking,isLoading,hasHours,categoryFields,blankContent,normalizeContent,parseCoordinates,formatCoordinates,filterPoints,distance,description,diffContent,statistics,makeKML,makeBackup,parseImport,prepareImport,contentEquals} from './core.js';
-const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c])),html=esc;
-const params=new URLSearchParams(location.search),demo=params.get('demo')==='1';
-let backend,state={user:null,member:null,points:[],requests:[],history:[],invites:[],unlocated:[],loading:false},page='home',pos=null,nearLayer='',listLayer='',query='',facility='',nearMode='list',map=null,mapLayer=null,mapAllowed=false,modalPoint=null,editDraft=null,importDraft=null,toastTimer,bulkSelected=new Set(),busy=false;
-const prefKey='marex-v2-preferences',pref=(()=>{try{return JSON.parse(localStorage.getItem(prefKey))||{}}catch{return{}}})();
-let radius=RADII.includes(pref.radius)?pref.radius:25,theme=['system','light','dark','glass'].includes(pref.theme)?pref.theme:'system';
-const setTheme=()=>{const t=theme==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):theme;document.documentElement.dataset.theme=t;document.querySelector('meta[name=theme-color]').content=t==='dark'?'#111318':'#f2f2f7'};
-setTheme();matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',setTheme);
-const savePref=()=>{try{localStorage.setItem(prefKey,JSON.stringify({theme,radius:pref.radius??25}))}catch{}};
-const R=()=>rights(state.member),layer=c=>LAYERS.find(l=>l.name===c)||LAYERS[0],fmtDate=v=>{if(!v)return'—';let d=new Date(v);return isNaN(d.getTime())?'—':d.toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'})},fmtDist=d=>d===null?'':d<1?Math.round(d*1000)+' м':d.toFixed(1)+' км';
-const notify=s=>{const el=$('#toast');el.textContent=String(s);el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),4300)};
-const fail=e=>notify(e?.message||String(e));
-function renderLogin(error=''){const r=R();$('#login').hidden=r.active;$('#workspace').hidden=!r.active;
- if(r.active)return;
- $('#login-message').textContent=error||(state.user?(state.member?'Этот аккаунт не приглашён или доступ заблокирован.':'Проверяем права через сервер…'):'Войдите приглашённым Google-аккаунтом.');
- if(demo){$('#login-message').textContent=state.user&&state.member?.role==='blocked'?'ДЕМО · Аккаунт заблокирован. Доступ к точкам запрещён. Выберите другую тестовую роль.':'ДЕМО · Вымышленные точки. Выберите тестовую роль. Нет подключения к реальным данным.';$('#login-actions').innerHTML='<label for="demo-role" class="tiny">Проверить права</label><select id="demo-role">'+backend.demoChoices.map(u=>'<option value="'+esc(u.email)+'">'+esc(u.name)+'</option>').join('')+'</select><button class="primary" data-action="demoLogin">Начать тестирование</button><button class="ghost wide" data-action="resetDemo">Сбросить демо</button>'}else{$('#login-actions').innerHTML=state.user?'<button class="primary" data-action="logout">Другой аккаунт</button>':'<button class="primary" id="google" data-action="signIn" '+(error?'disabled':'')+'><span class="google-g">G</span> Войти через Google</button><a class="ghost wide" style="margin-top:8px" href="?demo=1">Открыть обезличенное демо</a>'}
+import { firebaseConfig } from './firebase-config.js';
+import {
+  LAYERS,
+  LAYER_NAMES,
+  RADII,
+  FACILITIES,
+  TRI,
+  TRI_LABEL,
+  FEE_MODES,
+  CURRENCIES,
+  ROLE_LABEL,
+  rights,
+  emptyPerm,
+  isParking,
+  isLoading,
+  hasHours,
+  categoryFields,
+  blankContent,
+  normalizeContent,
+  parseCoordinates,
+  formatCoordinates,
+  filterPoints,
+  distance,
+  description,
+  diffContent,
+  statistics,
+  makeKML,
+  makeBackup,
+  parseImport,
+  prepareImport,
+  contentEquals,
+} from './core.js';
+const $ = (s) => document.querySelector(s),
+  esc = (s) =>
+    String(s ?? '').replace(
+      /[<>&"']/g,
+      (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' })[c],
+    ),
+  html = esc;
+
+let backend,
+  state = {
+    user: null,
+    member: null,
+    points: [],
+    requests: [],
+    history: [],
+    invites: [],
+    unlocated: [],
+    loading: false,
+  },
+  page = 'home',
+  pos = null,
+  nearLayer = '',
+  listLayer = '',
+  query = '',
+  facility = '',
+  nearMode = 'list',
+  map = null,
+  mapLayer = null,
+  mapAllowed = false,
+  modalPoint = null,
+  editDraft = null,
+  importDraft = null,
+  toastTimer,
+  bulkSelected = new Set(),
+  busy = false;
+const prefKey = 'marex-v2-preferences',
+  pref = (() => {
+    try {
+      return JSON.parse(localStorage.getItem(prefKey)) || {};
+    } catch {
+      return {};
+    }
+  })();
+let radius = RADII.includes(pref.radius) ? pref.radius : 25,
+  theme = ['system', 'light', 'dark', 'glass', 'lavender', 'mint', 'peach', 'night', 'sky'].includes(
+    pref.theme,
+  )
+    ? pref.theme
+    : 'glass';
+const setTheme = () => {
+  const t =
+    theme === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : theme;
+  document.documentElement.dataset.theme = t;
+  document.querySelector('meta[name=theme-color]').content = t === 'dark' ? '#111318' : '#f2f2f7';
+};
+setTheme();
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', setTheme);
+const savePref = () => {
+  try {
+    localStorage.setItem(prefKey, JSON.stringify({ ...pref, theme, radius: pref.radius ?? 25 }));
+  } catch {}
+};
+const R = () => rights(state.member),
+  layer = (c) => LAYERS.find((l) => l.name === c) || LAYERS[0],
+  fmtDate = (v) => {
+    if (!v) return '—';
+    let d = new Date(v);
+    return isNaN(d.getTime()) ? '—' : d.toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
+  },
+  fmtDist = (d) => (d === null ? '' : d < 1 ? Math.round(d * 1000) + ' м' : d.toFixed(1) + ' км');
+const notify = (s) => {
+  const el = $('#toast');
+  el.textContent = String(s);
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 4300);
+};
+const fail = (e) => notify(e?.message || String(e));
+function renderLogin(error = '') {
+  const r = R();
+  $('#login').hidden = r.active;
+  $('#workspace').hidden = !r.active;
+  if (r.active) return;
+  $('#login-message').textContent =
+    error ||
+    (state.user
+      ? state.member
+        ? 'Этот аккаунт не приглашён или доступ заблокирован.'
+        : 'Проверяем права через сервер…'
+      : 'Войдите приглашённым Google-аккаунтом.');
+  $('#login-actions').innerHTML = state.user
+    ? '<button class="primary" data-action="logout">Другой аккаунт</button>'
+    : '<button class="primary" id="google" data-action="signIn" ' +
+      (error ? 'disabled' : '') +
+      '><span class="google-g">G</span> Войти через Google</button>';
 }
-async function start(){try{if(!demo&&!firebaseConfig.projectId){renderLogin('Новая отдельная база пока не подключена. Доступен только обезличенный деморежим.');return}backend=await import(demo?'./demo-backend.js':'./firebase-backend.js');await backend.connect(s=>{const old=state,oldRole=JSON.stringify(old.member),newRole=JSON.stringify(s.member);state=s;const change=old.user?.uid!==s.user?.uid||oldRole!==newRole;if(change){close();if(!R().active){pos=null;mapAllowed=false;page='home';bulkSelected.clear()}if(!R().manager&&['admin','users','stats','moderation','transfer','bulk'].includes(page))page='home'}renderLogin(s.error);if(R().active){$('#profile').textContent=String(s.user?.name||'Я').trim()[0]||'Я';$('#mode-banner').hidden=!demo;$('#mode-banner').textContent='ДЕМО · Только вымышленные точки и локальные тестовые роли';$('#add-tab').disabled=!R().write;render();}})}catch(e){renderLogin(e.message)}}
-function modal(title,body){$('#dialog-content').innerHTML='<div class="modal-top"><h2>'+esc(title)+'</h2><button class="modal-close" data-action="close" aria-label="Закрыть">×</button></div><div class="modal-body">'+body+'</div>';if(!$('#dialog').open)$('#dialog').showModal();$('#dialog').scrollTop=0}
-function close(){if($('#dialog').open)$('#dialog').close();$('#dialog-content').innerHTML='';modalPoint=null;editDraft=null;importDraft=null}
-$('#dialog').addEventListener('cancel',e=>{e.preventDefault();close()});
-function nav(p){if(p==='add'){if(!R().write)return;newLayer();return}if(!R().active)return;if(['admin','users','stats','moderation','transfer','bulk'].includes(p)&&!R().manager)return;if(p==='transfer'&&!R().transfer)return;if(p==='bulk'&&!R().owner)return;close();if(page!==p){disposeMap();page=p;scrollTo(0,0)}render()}
-function row(icon,title,sub,navName,extra=''){return '<button class="row" data-nav="'+esc(navName)+'"><span class="thumb">'+icon+'</span><span class="fill"><strong>'+esc(title)+'</strong>'+(sub?'<small>'+esc(sub)+'</small>':'')+'</span>'+extra+'<span class="arrow">›</span></button>'}
-function render(){if(!R().active)return;for(const b of document.querySelectorAll('.tabs [data-nav]'))b.classList.toggle('active',b.dataset.nav===page||b.dataset.nav==='settings'&&['admin','users','stats','moderation','transfer','bulk','mine'].includes(page));const out=$('#screen');if(page==='home')out.innerHTML=home();else if(page==='near'){disposeMap();out.innerHTML=nearby();renderResults('near');if(nearMode==='map'&&mapAllowed)openMap()}else if(page==='points'){out.innerHTML=allPoints();renderResults('points')}else if(page==='settings')out.innerHTML=settings();else if(page==='admin')out.innerHTML=admin();else if(page==='moderation')out.innerHTML=moderation();else if(page==='mine')out.innerHTML=moderation(true);else if(page==='users')out.innerHTML=users();else if(page==='stats')out.innerHTML=stats();else if(page==='transfer')out.innerHTML=transfer();else if(page==='bulk')out.innerHTML=bulk();else{page='home';out.innerHTML=home()}}
-function home(){const rr=R(),pending=state.requests.filter(x=>x.status==='pending').length;return '<h1>Главная</h1><p class="subtitle">Всё важное на маршруте</p><div class="home-counter"><div><strong>'+state.points.length.toLocaleString('ru')+'</strong><small>Опубликованных точек</small></div><span class="counter-icon">⌖</span></div>'+(rr.write?'<div class="home-actions"><button class="primary wide" data-nav="add">＋ Новая точка</button></div>':'')+'<div class="home-grid"><button class="card" data-nav="near"><span class="thumb">⌖</span><span><strong>Что рядом?</strong><small>Поиск в радиусе</small></span></button><button class="card" data-nav="points"><span class="thumb">▤</span><span><strong>Все точки</strong><small>Каталог и слои</small></span></button></div>'+(rr.manager?'<div class="section-title">Управление</div><div class="card home-admin">'+row('✓','Заявки','На проверку','moderation',pending?'<span class="badge pending">'+pending+'</span>':'')+row('♙','Пользователи','Роли и доступ','users')+row('▥','Статистика','Активность водителей','stats')+(rr.transfer?row('⇅','Импорт / экспорт','Резервная копия','transfer'):'')+'</div>':rr.write?'<div class="card">'+row('✓','Мои заявки','Статусы предложений','mine',pending?'<span class="badge">'+pending+'</span>':'')+'</div>':'')+'<div class="section-title">Приложение</div><div class="card">'+row('⚙︎','Настройки',ROLE_LABEL[state.member.role],'settings')+'</div>'}
-const layerSelect=(kind,selected)=>'<select aria-label="Слой" id="'+kind+'-layer"><option value="">Все слои</option>'+LAYERS.map(l=>'<option '+(selected===l.name?'selected':'')+' value="'+esc(l.name)+'">'+l.icon+' '+esc(l.name)+'</option>').join('')+'</select>';
-function nearby(){return '<h1>Что рядом?</h1><p class="subtitle">Расстояние по прямой, не по маршруту</p><div class="controls"><div class="card pad"><div class="request-head"><strong>Моё местоположение</strong>'+(pos?'<span class="badge positive">✓ Выбрано</span>':'')+'</div><p class="tiny" id="position">'+(pos?esc(formatCoordinates(pos)):'Координаты только по запросу; не отправляются в общую базу.')+'</p><div class="inline"><button class="primary" data-action="gps">⌖ Моя позиция</button><button class="ghost" data-action="manualCoords">Координаты</button>'+(pos?'<button class="ghost" data-action="clearPos">Сброс</button>':'')+'</div></div><div class="seg" aria-label="Радиус">'+RADII.map(n=>'<button data-radius="'+n+'" '+(n===radius?'class="active" aria-pressed="true"':'aria-pressed="false"')+'>'+n+' км</button>').join('')+'</div>'+layerSelect('near',nearLayer)+'<div class="seg"><button data-mode="list" class="'+(nearMode==='list'?'active':'')+'">☷ Список</button><button data-mode="map" class="'+(nearMode==='map'?'active':'')+'">⌖ Карта</button></div></div><div id="near-map" '+(nearMode==='map'?'':'hidden')+'><div id="map" class="map-box"><div class="placeholder"><h2>Карта OpenStreetMap</h2><p>Плитки внешней карты раскрывают район просмотра. Названия и заметки не передаются. Поиск списком доступен без карты.</p><button class="primary" data-action="openMap">Открыть карту</button></div></div><p class="tiny">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> · без грузовой маршрутизации.</p></div><div id="result-count" class="result-count"></div><div id="result-list" '+(nearMode==='map'?'hidden':'')+'></div>'}
-function allPoints(){return '<h1>Все точки</h1><p class="subtitle">Поиск по названию и примечаниям</p><div class="controls"><input type="search" id="search" placeholder="Поиск по точкам" value="'+esc(query)+'" aria-label="Поиск по точкам">'+layerSelect('points',listLayer)+'<div class="chips"><button class="chip '+(!facility?'active':'')+'" data-facility="">Все удобства</button>'+FACILITIES.map(k=>'<button class="chip '+(facility===k?'active':'')+'" data-facility="'+esc(k)+'">'+esc(k)+'</button>').join('')+'</div></div><div id="result-count" class="result-count"></div><div id="result-list"></div>'}
-function results(kind){if(kind==='near'&&!pos)return [];return filterPoints(state.points,kind==='near'?{pos,radius,layer:nearLayer}:{layer:listLayer,query,facility})}
-function pointRow(p,d,bulk=false){const c=p.content,l=layer(c.category),fac=categoryFields(c.category).filter(k=>c.facilityStatus[k]==='yes').join(' · ');return '<button class="row point-row" '+(bulk?'data-bulk="'+esc(p.id)+'"':'data-point="'+esc(p.id)+'"')+'><span class="layer-icon" style="background:'+l.color+'">'+l.icon+'</span><span class="fill"><strong>'+esc(c.name)+'</strong><small>'+esc(c.category+(fac?' · '+fac:''))+'</small></span>'+(bulk?'<span class="badge">'+(bulkSelected.has(p.id)?'✓':'Выбрать')+'</span>':d!==null?'<span class="distance">'+fmtDist(d)+'</span>':'')+'<span class="arrow">›</span></button>'}
-function renderResults(kind){const items=results(kind),el=$('#result-list'),count=$('#result-count');if(!el||!count)return;count.textContent=kind==='near'&&!pos?'Сначала выберите местоположение':'Найдено: '+items.length;el.innerHTML=items.length?'<div class="card">'+items.map(({p,d})=>pointRow(p,d)).join('')+'</div>':'<div class="card empty">'+(kind==='near'&&!pos?'Выберите текущую позицию или введите координаты.':'Точек не найдено. Измените фильтр.')+'</div>';if(kind==='near'&&map)redrawMap(items)}
-async function gps(forForm=false){if(!navigator.geolocation){notify('Геолокация недоступна. Введите координаты вручную.');return}notify('Определяем местоположение…');navigator.geolocation.getCurrentPosition(p=>{const v={lat:+p.coords.latitude.toFixed(6),lng:+p.coords.longitude.toFixed(6)};if(forForm&&$('#point-form'))$('#point-form').elements.coords.value=formatCoordinates(v);else{pos=v;if(page!=='near')nav('near');else render();}notify('Координаты определены')},e=>notify(e.code===1?'Доступ к GPS запрещён. Введите координаты вручную.':'Не удалось определить GPS. Введите координаты вручную.'),{enableHighAccuracy:true,timeout:14000,maximumAge:15000})}
-function manualCoords(){modal('Координаты','<form id="coord-form"><div class="field"><label>Широта, долгота</label><input name="coords" required placeholder="52.2297, 21.0122" value="'+esc(pos?formatCoordinates(pos):'')+'"></div><button class="primary wide" type="submit">Найти точки</button></form>')}
-function disposeMap(){if(map){map.remove();map=null;mapLayer=null}}
-let leafletPromise=null;
-function loadLeaflet(){if(globalThis.L)return Promise.resolve();if(!leafletPromise)leafletPromise=new Promise((res,rej)=>{const css=document.createElement('link');css.rel='stylesheet';css.href='./leaflet.css';document.head.append(css);const s=document.createElement('script');s.src='./leaflet.js';s.onload=res;s.onerror=()=>{leafletPromise=null;rej(Error('Не удалось загрузить карту'))};document.head.append(s)});return leafletPromise}
-async function openMap(){if(page!=='near'||nearMode!=='map')return;mapAllowed=true;if(!pos){notify('Сначала выберите позицию');return}try{await loadLeaflet();if(page!=='near'||nearMode!=='map'||!pos||!R().active)return;const mapEl=$('#map');if(!mapEl)return;mapEl.innerHTML='';map=L.map(mapEl,{maxZoom:19,zoomControl:true}).setView([pos.lat,pos.lng],10);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',detectRetina:false,updateWhenIdle:true}).addTo(map).on('tileerror',()=>notify('Картографические плитки недоступны. Список остаётся доступен.'));mapLayer=L.layerGroup().addTo(map);redrawMap(results('near'));const circle=L.circle([pos.lat,pos.lng],{radius:radius*1000});map.fitBounds(circle.getBounds(),{padding:[10,10],maxZoom:14})}catch(e){mapAllowed=false;fail(e)}}
-function redrawMap(items){if(!mapLayer)return;mapLayer.clearLayers();L.circle([pos.lat,pos.lng],{radius:radius*1000,color:'#1263e9',fillOpacity:.07,weight:1}).addTo(mapLayer);L.circleMarker([pos.lat,pos.lng],{radius:6,color:'#fff',fillColor:'#1263e9',fillOpacity:1,weight:2}).bindTooltip('Ваша позиция').addTo(mapLayer);for(const {p,d} of items){const l=layer(p.content.category),marker=L.circleMarker([p.content.lat,p.content.lng],{radius:7,color:l.color,fillOpacity:.9,weight:2}).addTo(mapLayer),button=document.createElement('button');button.textContent=p.content.name+' · '+fmtDist(d);button.addEventListener('click',()=>details(p.id));marker.bindTooltip(button);marker.on('click',()=>details(p.id))}}
-function newLayer(){modal('Новая точка','<p class="subtitle">Выберите слой</p><div class="card">'+LAYERS.map(l=>'<button class="row" data-new-layer="'+esc(l.name)+'"><span class="thumb" style="background:'+l.color+';color:white">'+l.icon+'</span><span class="fill"><strong>'+esc(l.name)+'</strong></span><span class="arrow">›</span></button>').join('')+'</div>')}
-const labelData=(k,v)=>'<div class="data-row"><span>'+esc(k)+'</span><span>'+esc(v||'—')+'</span></div>';
-function details(id){const p=state.points.find(x=>x.id===id);if(!p){notify('Точка недоступна');return}modalPoint=p;const c=p.content,l=layer(c.category);let rows='';if(isParking(c.category))rows+=labelData('Парковка',c.parkingFeeMode+(c.parkingAmount?' · '+c.parkingAmount+' '+c.parkingCurrency:''));if(hasHours(c.category))rows+=labelData('Время работы',(c.opens||'—')+'–'+(c.closes||'—'));for(const k of categoryFields(c.category))rows+=labelData(k,TRI_LABEL[c.facilityStatus[k]]);if(isLoading(c.category))rows+=labelData('Референс-номер',({yes:'Нужен',no:'Не нужен',unknown:'Неизвестно'}[c.referenceRequired]));const d=pos?distance(pos,c):null;
- modal('Карточка точки','<div class="detail-head"><span class="layer-icon" style="background:'+l.color+'">'+l.icon+'</span><div><h2>'+esc(c.name)+'</h2><small>'+esc(c.category)+(d!==null?' · '+fmtDist(d):'')+'</small></div></div><p class="blue">'+esc(formatCoordinates(c))+'</p>'+ (rows?'<div class="card pad">'+rows+'</div>':'')+'<div class="section-title">Примечание</div><div class="card pad list-note">'+esc(c.notes||'Нет примечания')+'</div><div class="section-title">Информация</div><div class="card pad">'+labelData('Добавил',p.imported?(p.source.meta?.originalAuthor||'Импорт'):p.authorName)+labelData('Создано',fmtDate(p.imported?p.source.meta?.originalCreatedAt||p.createdAt:p.createdAt))+labelData('Обновлено',fmtDate(p.updatedAt))+labelData('Версия',String(p.version))+'</div><div class="stack" style="margin-top:11px"><a class="primary" rel="noopener noreferrer" target="_blank" href="https://www.google.com/maps/dir/?api=1&amp;destination='+encodeURIComponent(c.lat+','+c.lng)+'">Маршрут в Google Maps ↗</a><div class="split"><button class="ghost" data-action="copyCoords">Координаты</button><button class="ghost" data-action="copyDescription">Описание</button></div><button class="secondary wide" data-action="share">Поделиться</button><button class="ghost wide" data-history="'+esc(p.id)+'">История изменений</button>'+(R().write?'<button class="ghost wide" data-edit="'+esc(p.id)+'">'+(R().owner?'Редактировать точку':'Предложить правку')+'</button>':'')+(R().owner?'<button class="ghost danger wide" data-delete="'+esc(p.id)+'">Удалить точку</button>':'')+'</div>');
- modalPoint=p;
+async function start() {
+  try {
+    if (!firebaseConfig.projectId) {
+      renderLogin('Нет подключения к базе.');
+      return;
+    }
+    backend = await import('./firebase-backend.js');
+    await backend.connect((s) => {
+      const old = state,
+        oldRole = JSON.stringify(old.member),
+        newRole = JSON.stringify(s.member);
+      state = s;
+      if (s.error && s.error !== old.error) notify(s.error);
+      const change = old.user?.uid !== s.user?.uid || oldRole !== newRole;
+      if (change) {
+        close();
+        trail = [];
+        query = nearQuery = listLayer = nearLayer = '';
+        if (!R().active) {
+          disposeMap();
+          skip = 0;
+          $('#screen').replaceChildren();
+          pos = null;
+          mapAllowed = false;
+          page = 'home';
+          bulkSelected.clear();
+        }
+        if (!R().manager && ['admin', 'users', 'stats', 'moderation', 'transfer', 'bulk'].includes(page))
+          page = 'home';
+      }
+      renderLogin(s.error);
+      if (R().active) {
+        $('#profile').textContent = String(s.user?.name || 'Я').trim()[0] || 'Я';
+        $('#add-tab').disabled = !R().add;
+        render();
+      }
+    });
+  } catch (e) {
+    renderLogin(e.message);
+  }
 }
-function radio(name,choices,value){return '<div class="choice">'+choices.map(([v,l])=>'<label><input type="radio" name="'+esc(name)+'" value="'+esc(v)+'" '+(v===value?'checked':'')+'><span>'+esc(l)+'</span></label>').join('')+'</div>'}
-const field=(label,content)=>'<div class="field"><label>'+esc(label)+'</label>'+content+'</div>';
-function layerFields(c){let s='';if(isParking(c.category)){s+=field('Парковка',radio('parkingFeeMode',FEE_MODES.map(x=>[x,x]),c.parkingFeeMode));s+='<div id="price-fields" class="field-pair" '+(c.parkingFeeMode==='Платно'?'':'hidden')+'>'+field('Стоимость','<input name="parkingAmount" inputmode="decimal" placeholder="10.00" value="'+esc(c.parkingAmount)+'">')+field('Валюта','<select name="parkingCurrency">'+CURRENCIES.map(x=>'<option '+(x===c.parkingCurrency?'selected':'')+'>'+x+'</option>').join('')+'</select>')+'</div>'}
- if(hasHours(c.category))s+='<div class="field-pair">'+field('Начало работы','<input type="time" name="opens" value="'+esc(c.opens)+'">')+field('Конец работы','<input type="time" name="closes" value="'+esc(c.closes)+'">')+'</div>';
- for(const k of categoryFields(c.category))s+=field(k,radio('facility-'+k,TRI.map(x=>[x,TRI_LABEL[x]]),c.facilityStatus?.[k]||'unknown'));
- if(isLoading(c.category))s+=field('Нужен референс-номер?',radio('referenceRequired',[['unknown','Неизвестно'],['yes','Да'],['no','Нет']],c.referenceRequired));
- return s;
+function modal(title, body) {
+  clearPreview();
+  $('#dialog-content').innerHTML =
+    '<div class="modal-top"><button class="blue" data-action="close">‹ Назад</button><h2>' +
+    esc(title) +
+    '</h2><button class="modal-close" data-action="close" aria-label="Закрыть">×</button></div><div class="modal-body">' +
+    body +
+    '</div>';
+  if (!$('#dialog').open) $('#dialog').showModal();
+  $('#dialog').scrollTop = 0;
 }
-function form(category,existing=null){if(!R().write)return;const c=existing?structuredClone(existing.content):blankContent(category,pos);editDraft={existing,c};modal(existing?(R().owner?'Редактировать точку':'Предложить правку'):'Новая точка','<form id="point-form">'+field('Название *','<input name="name" maxlength="160" required placeholder="Название точки" value="'+esc(c.name)+'">')+field('Слой','<select name="category">'+LAYERS.map(l=>'<option value="'+esc(l.name)+'" '+(l.name===c.category?'selected':'')+'>'+l.icon+' '+esc(l.name)+'</option>').join('')+'</select>')+field('Координаты *','<input name="coords" required placeholder="52.2297, 21.0122" value="'+esc(c.lat!==''?formatCoordinates(c):'')+'">')+'<button type="button" class="ghost wide" data-action="formGps">⌖ Текущая позиция</button><div id="layer-fields">'+layerFields(c)+'</div>'+field('Примечание','<textarea name="notes" rows="7" placeholder="Полезные подробности, без паролей и личных данных.">'+esc(c.notes)+'</textarea>')+(R().owner?'':field('Комментарий к заявке','<textarea name="comment" rows="2" maxlength="4000" placeholder="Что изменилось и почему?"></textarea>'))+'<p class="tiny">'+(R().owner?'Изменение опубликуется непосредственно.':'Точка или правка появится после утверждения.')+'</p><button class="primary wide" type="submit">'+(R().owner?'Сохранить':'Отправить на проверку')+'</button></form>');editDraft={existing,c}}
-function collect(form,validate=true){const d=new FormData(form),prev=editDraft.c,c={...prev,name:d.get('name'),category:d.get('category'),notes:d.get('notes'),parkingFeeMode:d.get('parkingFeeMode')??'Неизвестно',parkingAmount:d.get('parkingAmount')??'',parkingCurrency:d.get('parkingCurrency')??'EUR',opens:d.get('opens')??'',closes:d.get('closes')??'',referenceRequired:d.get('referenceRequired')??'unknown',facilityStatus:Object.fromEntries(FACILITIES.map(k=>[k,d.get('facility-'+k)??'unknown']))};if(validate)return normalizeContent({...c,...parseCoordinates(d.get('coords'))});try{Object.assign(c,parseCoordinates(d.get('coords')))}catch{}return c}
-function requestDiff(r){return diffContent(r.before,r.after).map(x=>'<div class="tiny">'+esc(x.label)+'</div><div class="diff"><div class="diff-before">'+esc(x.before??'—')+'</div><div class="diff-after">'+esc(x.after??'—')+'</div></div>').join('')}
-function requestRow(r){return '<button class="row" data-request="'+esc(r.id)+'"><span class="thumb">'+(r.kind==='new'?'+':'✎')+'</span><span class="fill"><strong>'+esc(r.after.name)+'</strong><small>'+esc(r.authorName)+' · '+fmtDate(r.createdAt)+'</small></span><span class="badge '+r.status+'">'+({pending:'Ожидает',approved:'Принято',rejected:'Отклонено'}[r.status])+'</span><span class="arrow">›</span></button>'}
-function moderation(mine=false){const rr=R(),req=state.requests.filter(r=>!mine||r.authorEmail===state.user.email).sort((a,b)=>(a.status==='pending'?-1:1)-(b.status==='pending'?-1:1)||b.createdAt.localeCompare(a.createdAt));return '<h1>'+ (mine?'Мои заявки':'Заявки')+'</h1><p class="subtitle">'+(mine?'История отправленных предложений':rr.moderate?'Проверка новых точек и правок':'Просмотр заявок · без права решений')+'</p><div class="card">'+(req.length?req.map(requestRow).join(''):'<div class="empty">Нет заявок</div>')+'</div>'}
-function requestDetail(id){const r=state.requests.find(x=>x.id===id);if(!r)return;const cur=state.points.find(p=>p.id===r.pointId),conflict=r.status==='pending'&&(r.kind==='new'?!!cur:!cur||cur.version!==r.baseVersion||!contentEquals(cur,r.before));modal('Заявка на '+(r.kind==='new'?'новую точку':'правку'),'<div class="request-head"><strong>'+esc(r.after.name)+'</strong><span class="badge '+r.status+'">'+({pending:'Ожидает',approved:'Принято',rejected:'Отклонено'}[r.status])+'</span></div>'+labelData('Автор',r.authorName)+labelData('Отправлено',fmtDate(r.createdAt))+labelData('Комментарий',r.comment||'—')+'<h2>Было → Стало</h2>'+requestDiff(r)+(conflict?'<p class="note danger">Версия точки уже изменилась. Утверждение запрещено; отклоните заявку и попросите водителя подать новую.</p>':'')+(r.decision?'<div class="card pad">'+labelData('Проверил',r.decision.actorName)+labelData('Решение',fmtDate(r.decision.createdAt))+labelData('Причина',r.decision.reason)+'</div>':'')+(r.status==='pending'&&R().moderate?'<form id="decision-form" data-id="'+esc(id)+'">'+field('Причина решения','<textarea name="reason" maxlength="4000" rows="3"></textarea>')+'<div class="split"><button type="submit" class="primary" name="decision" value="approve" '+(conflict?'disabled':'')+'>Утвердить</button><button type="submit" class="danger-btn" name="decision" value="reject">Отклонить</button></div></form>':''))
+function close() {
+  clearPreview();
+  if ($('#dialog').open) $('#dialog').close();
+  $('#dialog-content').innerHTML = '';
+  modalPoint = null;
+  editDraft = null;
+  importDraft = null;
 }
-function historyPoint(id){const hs=state.history.filter(h=>h.pointId===id).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));modal('История изменений',hs.length?hs.map(h=>'<div class="card pad" style="margin-bottom:9px"><strong>'+esc(({create:'Создание',edit:'Редактирование',approve:'Утверждение',reject:'Отклонение',delete:'Удаление',import:'Импорт'})[h.kind]||h.kind)+'</strong><p class="tiny">'+esc(h.actorName)+' · '+fmtDate(h.createdAt)+'</p>'+(h.reason?'<p class="list-note">'+esc(h.reason)+'</p>':'')+(h.after?diffContent(h.before,h.after).map(x=>'<div class="tiny">'+esc(x.label)+'</div><div class="diff"><div class="diff-before">'+esc(x.before??'—')+'</div><div class="diff-after">'+esc(x.after??'—')+'</div></div>').join(''):'')+'</div>').join(''):'<div class="empty">История пока отсутствует</div>')}
-function admin(){return '<h1>Управление</h1><div class="card">'+row('✓','Заявки','Модерация','moderation')+row('♙','Пользователи','Приглашения и права','users')+row('▥','Статистика','Активность','stats')+(R().transfer?row('⇅','Импорт и экспорт','KML и JSON','transfer'):'')+(R().owner?row('×','Удаление точек','Только владелец','bulk'):'')+'</div>'}
-function users(){return '<h1>Пользователи</h1><p class="subtitle">Приглашения, роли и индивидуальные права</p>'+(R().users?'<button class="primary wide" data-action="newInvite">＋ Пригласить по email</button>':'<p class="note">У вас право просмотра. Изменять доступ может владелец или уполномоченный администратор.</p>')+'<div class="section-title">Владелец</div><div class="card"><div class="row"><span class="thumb">♛</span><span class="fill"><strong>Владелец</strong><small>Полный доступ</small></span></div></div><div class="section-title">Участники · '+state.invites.length+'</div><div class="card">'+(state.invites.length?state.invites.map(inv=>'<button class="row" data-invite="'+esc(inv.email)+'"><span class="thumb">♙</span><span class="fill"><strong>'+esc(inv.name||inv.email)+'</strong><small>'+esc(inv.email)+' · '+esc(ROLE_LABEL[inv.role])+'</small></span><span class="badge '+(inv.role==='blocked'?'rejected':inv.lastSeen?'approved':'pending')+'">'+(inv.role==='blocked'?'Блок':inv.lastSeen?'Активен':'Приглашён')+'</span><span class="arrow">›</span></button>').join(''):'<div class="empty">Нет приглашений</div>')+'</div>'}
-function inviteForm(inv=null){const can=R().users&&(R().owner||inv?.role!=='admin');const roles=R().owner?['admin','contributor','viewer','blocked']:['contributor','viewer','blocked'];if(!can){modal('Профиль участника',labelData('Email',inv?.email)+labelData('Роль',ROLE_LABEL[inv?.role])+labelData('Управление пользователями',inv?.permissions?.users?'Да':'Нет')+labelData('Модерация',inv?.permissions?.moderate?'Да':'Нет')+labelData('Импорт и экспорт',inv?.permissions?.transfer?'Да':'Нет'));return}
- modal(inv?'Настройки участника':'Пригласить участника','<form id="invite-form">'+field('Email Google','<input type="email" name="email" required maxlength="254" value="'+esc(inv?.email||'')+'" '+(inv?'readonly':'')+' placeholder="name@gmail.com">')+field('Роль','<select name="role">'+roles.map(x=>'<option value="'+x+'" '+((inv?.role||'contributor')===x?'selected':'')+'>'+ROLE_LABEL[x]+'</option>').join('')+'</select>')+'<div id="perms" '+(inv?.role==='admin'?'':'hidden')+'><div class="section-title">Разрешения администратора</div>'+[['users','Управление обычными участниками'],['moderate','Модерация предложений'],['transfer','Импорт и экспорт']].map(([k,l])=>'<label class="checkbox-row"><input type="checkbox" name="'+k+'" '+(inv?.permissions?.[k]?'checked':'')+'>'+esc(l)+'</label>').join('')+'</div><p class="note">Войти сможет только указанный подтверждённый Google-аккаунт. Владелец не меняется.</p><button class="primary wide" type="submit">Сохранить доступ</button>'+(inv?'<button type="button" class="ghost danger wide" style="margin-top:9px" data-remove-invite="'+esc(inv.email)+'">Удалить доступ</button>':'')+'</form>')}
-function stats(){const s=statistics(state.requests,state.points,state.history);return '<h1>Статистика</h1><p class="subtitle">Счётчики на основе опубликованных точек, заявок и решений</p><div class="card home-counter"><div><strong>'+s.imported+'</strong><small>Исторических импортированных точек</small></div><span class="counter-icon">⇅</span></div><div class="section-title">Участники</div>'+ (s.people.length?s.people.map(x=>'<div class="card stats-card" style="margin-bottom:9px"><strong>'+esc(x.name)+'</strong><p class="tiny">'+esc(x.email)+'</p><div class="stats-grid"><div><b>'+x.added+'</b>Добавлено</div><div><b>'+x.newApproved+'</b>Утверждено</div><div><b>'+x.newPending+'</b>Ожидает</div><div><b>'+x.newRejected+'</b>Отклонено</div><div><b>'+x.edits+'</b>Правок</div><div><b>'+x.editApproved+'</b>Принято правок</div><div><b>'+x.editPending+'</b>Правки ожидают</div><div><b>'+x.editRejected+'</b>Правки отклонены</div><div><b>'+x.decisions+'</b>Решений</div></div><button class="ghost wide" style="margin-top:8px" data-user-stat="'+esc(x.email||x.uid)+'">Активность</button></div>').join(''):'<div class="card empty">Пока нет активности</div>')}
-function userStat(email){const rs=state.requests.filter(r=>r.authorEmail===email||r.authorUid===email);const hs=state.history.filter(h=>h.actorEmail===email||h.actorUid===email);modal('Активность участника','<h2>Заявки</h2><div class="card">'+(rs.length?rs.map(requestRow).join(''):'<div class="empty">Нет заявок</div>')+'</div><h2>История действий</h2><div class="card pad">'+(hs.length?hs.map(h=>labelData(h.kind,fmtDate(h.createdAt))).join(''):'Нет действий')+'</div>')}
-function transfer(){return '<h1>Импорт и экспорт</h1><p class="subtitle">Google My Maps не меняется. Файлы содержат закрытые данные.</p><div class="card">'+rowAction('↓','Экспорт KML','Девять слоёв, координаты и поля','exportKml')+rowAction('↓','Резервная копия JSON','Точки, метаданные, записи без координат','exportJson')+rowAction('↑','Импорт файла','KML / JSON / CSV · сначала предпросмотр','importFile')+'</div><p class="note">Повторный импорт не создаёт дубликаты. Конфликты не перезаписываются. Перед передачей файла проверьте примечания на личные данные и пароли.</p><p class="tiny">Точек: '+state.points.length+' · Записей без координат: '+state.unlocated.length+'</p><input type="file" id="file-input" accept=".kml,.json,.csv" hidden>'}
-function rowAction(icon,title,sub,action){return '<button class="row" data-action="'+action+'"><span class="thumb">'+icon+'</span><span class="fill"><strong>'+esc(title)+'</strong><small>'+esc(sub)+'</small></span><span class="arrow">›</span></button>'}
-function settings(){return '<h1>Настройки</h1><p class="subtitle">Оформление и профиль</p><div class="card pad"><div class="request-head"><strong>'+esc(state.user?.name||'Пользователь')+'</strong><span class="badge">'+esc(ROLE_LABEL[state.member.role])+'</span></div><p class="tiny">'+esc(state.user?.email||'')+'</p></div><div class="section-title">Тема</div><div class="card">'+[['system','Системная'],['light','Светлая'],['dark','Тёмная'],['glass','Liquid Glass']].map(([k,l])=>'<button class="row" data-theme-value="'+k+'"><span class="thumb">'+({system:'◐',light:'☀',dark:'☾',glass:'◇'}[k])+'</span><span class="fill"><strong>'+l+'</strong></span>'+(theme===k?'<span class="blue">✓</span>':'')+'</button>').join('')+'</div><div class="section-title">Радиус по умолчанию</div><div class="card pad"><div class="seg">'+RADII.map(n=>'<button data-default-radius="'+n+'" class="'+((pref.radius??25)===n?'active':'')+'">'+n+' км</button>').join('')+'</div></div>'+(R().manager?'<div class="section-title">Администрирование</div><div class="card">'+row('▤','Управление','Роли, заявки, экспорт','admin')+'</div>':R().write?'<div class="section-title">Активность</div><div class="card">'+row('✓','Мои заявки','История предложений','mine')+'</div>':'')+'<div class="section-title">Установка PWA</div><div class="card pad"><p class="tiny">iPhone: Safari → Поделиться → На экран «Домой». Android: меню браузера → Установить приложение. Для закрытой базы требуется интернет.</p></div><button class="ghost danger wide" style="margin-top:12px" data-action="logout">Выйти из аккаунта</button>'+(demo?'<button class="ghost wide" style="margin-top:8px" data-action="resetDemo">Сбросить демо</button>':'')+'<p class="tiny" style="text-align:center">MAREX 2.0 · '+(demo?'Синтетическое демо':'Закрытая версия')+'</p>'}
-function bulk(){return '<h1>Удаление точек</h1><p class="note danger">Только владелец. Удаление невозможно отменить внутри приложения; сделайте резервную копию.</p><button class="ghost wide" data-action="bulkAll">'+(bulkSelected.size===state.points.length?'Снять все отметки':'Выбрать все')+'</button><button class="danger-btn wide" style="margin:8px 0" data-action="bulkDelete" '+(bulkSelected.size?'':'disabled')+'>Удалить '+bulkSelected.size+' точек</button><div class="card">'+state.points.map(p=>pointRow(p,null,true)).join('')+'</div>'}
-function download(data,name,type){const u=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000)}
-async function copy(s){try{await navigator.clipboard.writeText(s);notify('Скопировано')}catch{modal('Скопируйте текст','<textarea id="copy-fallback" rows="10" readonly>'+esc(s)+'</textarea><p class="tiny">Удерживайте текст и выберите «Копировать».</p>');$('#copy-fallback').select()}}
-async function importFile(file){if(!file||!R().transfer)return;try{if(file.size>32*1024*1024)throw Error('Файл больше 32 МБ');const raw=parseImport(await file.text(),file.name.toLowerCase());if(raw.rows.length>1500)throw Error('До 1500 точек за один импорт');const p=await prepareImport(raw.rows,state.points);importDraft={...p,unlocated:raw.unlocated};const rows=Object.entries(p.summary).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+v.new+'</td><td>'+v.duplicate+'</td><td>'+v.conflict+'</td><td>'+v.invalid+'</td></tr>').join('');modal('Предпросмотр импорта','<div class="card pad"><strong>Новых: '+p.next.length+'</strong><p>Дубли: '+p.duplicates.length+' · Конфликты: '+p.conflicts.length+' · Некорректные: '+p.invalid.length+'</p><p class="tiny">Без координат (будут сохранены отдельно): '+raw.unlocated.length+'</p><table><thead><tr><th>Слой</th><th>Новые</th><th>Дубли</th><th>Конфл.</th><th>Ошибки</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+(p.invalid.length?'<p class="note">'+p.invalid.slice(0,8).map(x=>esc(x.name+': '+x.reason)).join('<br>')+'</p>':'')+(p.conflicts.length?'<p class="note danger">Конфликтующие записи остаются без изменений: '+p.conflicts.slice(0,8).map(x=>esc(x.name)).join(', ')+'</p>':'')+'<p class="tiny">Проверьте исходные заметки. Существующие точки и Google My Maps изменены не будут.</p><button class="primary wide" data-action="confirmImport" '+(p.next.length||raw.unlocated.length?'':'disabled')+'>Импортировать</button><p class="tiny" id="import-progress"></p>');importDraft={...p,unlocated:raw.unlocated}}catch(e){fail(e)}}
-function deleteConfirm(ids){if(!R().owner)return;modal('Подтвердите удаление','<p class="danger">Будут удалены '+ids.length+' точек. Скачайте резервную копию заранее.</p><form id="delete-form"><input type="hidden" name="ids" value="'+esc(JSON.stringify(ids))+'">'+field('Напечатайте УДАЛИТЬ','<input name="confirm" required autocomplete="off" placeholder="УДАЛИТЬ">')+'<button class="danger-btn wide" type="submit">Удалить окончательно</button></form>')}
-async function run(fn,button){if(busy)return;busy=true;const old=button?.textContent;if(button){button.disabled=true;button.textContent='Подождите…'}try{await fn()}catch(e){fail(e)}finally{busy=false;if(button?.isConnected){button.disabled=false;button.textContent=old}}}
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;const d=b.dataset;
- if(d.nav){nav(d.nav);return}if(d.radius){radius=+d.radius;render();return}if(d.mode){nearMode=d.mode;render();return}if('facility'in d){facility=d.facility;render();return}if(d.point){details(d.point);return}if(d.newLayer){form(d.newLayer);return}if(d.edit){form('',state.points.find(p=>p.id===d.edit));return}if(d.history){historyPoint(d.history);return}if(d.request){requestDetail(d.request);return}if(d.invite){inviteForm(state.invites.find(i=>i.email===d.invite));return}if(d.themeValue){theme=d.themeValue;setTheme();savePref();render();return}if(d.defaultRadius){pref.radius=+d.defaultRadius;radius=pref.radius;savePref();render();return}if(d.userStat){userStat(d.userStat);return}if(d.delete){deleteConfirm([d.delete]);return}if(d.bulk){bulkSelected.has(d.bulk)?bulkSelected.delete(d.bulk):bulkSelected.add(d.bulk);render();return}if(d.removeInvite){if(confirm('Удалить доступ '+d.removeInvite+'?'))run(async()=>{await backend.removeInvite(d.removeInvite);close();notify('Доступ удалён')},b);return}
- const a=d.action;if(!a)return;
- if(a==='close'){close();return}if(a==='demoLogin'){run(()=>backend.signIn($('#demo-role').value),b);return}if(a==='signIn'){run(()=>backend.signIn(),b);return}if(a==='logout'){close();run(()=>backend.logOut(),b);return}if(a==='resetDemo'){if(confirm('Сбросить только вымышленные демоданные?'))run(()=>backend.resetDemo(),b);return}if(!R().active)return;
- if(a==='gps'){gps();return}if(a==='formGps'){gps(true);return}if(a==='manualCoords'){manualCoords();return}if(a==='clearPos'){pos=null;mapAllowed=false;render();return}if(a==='openMap'){openMap();return}if(a==='newInvite'){inviteForm();return}
- if(a==='copyCoords'&&modalPoint){copy(formatCoordinates(modalPoint.content));return}if(a==='copyDescription'&&modalPoint){copy(description(modalPoint.content));return}if(a==='share'&&modalPoint){const text=description(modalPoint.content,{coordinates:true});if(navigator.share){navigator.share({title:modalPoint.content.name,text}).catch(e=>{if(e.name!=='AbortError')copy(text)})}else copy(text);return}
- if(a==='exportKml'||a==='exportJson'){if(R().transfer&&confirm('Скачать закрытые данные? Храните файл безопасно.')){download(a==='exportKml'?makeKML(state.points):makeBackup(state.points,state.unlocated),a==='exportKml'?'marex-points.kml':'marex-backup.json',a==='exportKml'?'application/vnd.google-earth.kml+xml':'application/json');notify('Экспорт создан')}return}
- if(a==='importFile'){$('#file-input')?.click();return}if(a==='confirmImport'&&importDraft&&R().transfer){const p=importDraft;run(async()=>{const result=await backend.importPoints(p.next,p.unlocated,x=>{const el=$('#import-progress');if(el)el.textContent='Сохранено '+x.added+' / '+x.total+'; пропущено '+x.skipped});close();notify('Импортировано '+result.added+' · Пропущено '+result.skipped+' · Без координат '+result.unlocated)},b);return}
- if(a==='bulkAll'){bulkSelected.size===state.points.length?bulkSelected.clear():state.points.forEach(p=>bulkSelected.add(p.id));render();return}if(a==='bulkDelete'){deleteConfirm([...bulkSelected]);return}
+$('#dialog').addEventListener('cancel', (e) => {
+  e.preventDefault();
+  close();
 });
-document.addEventListener('change',e=>{const t=e.target;if(t.id==='near-layer'){nearLayer=t.value;renderResults('near')}else if(t.id==='points-layer'){listLayer=t.value;renderResults('points')}else if(t.id==='file-input'){importFile(t.files[0]);t.value=''}else if(t.name==='category'&&t.closest('#point-form')&&editDraft){const form=t.closest('form');editDraft.c=collect(form,false);$('#layer-fields').innerHTML=layerFields(editDraft.c)}else if(t.name==='parkingFeeMode'){$('#price-fields').hidden=t.value!=='Платно'}else if(t.name==='role'&&t.closest('#invite-form'))$('#perms').hidden=t.value!=='admin'});
-document.addEventListener('input',e=>{if(e.target.id==='search'){query=e.target.value;renderResults('points')}});
-document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,b=e.submitter;
- if(f.id==='coord-form'){try{pos=parseCoordinates(new FormData(f).get('coords'));close();render()}catch(x){fail(x)}}
- else if(f.id==='point-form'&&editDraft){const existing=editDraft.existing;run(async()=>{const c=collect(f),res=await backend.savePoint(c,existing,new FormData(f).get('comment')||'');close();notify(res.status==='published'?'Точка опубликована':'Заявка отправлена на проверку')},b)}
- else if(f.id==='decision-form'){run(async()=>{await backend.decision(f.dataset.id,b.value==='approve',new FormData(f).get('reason')||'');close();notify(b.value==='approve'?'Заявка утверждена':'Заявка отклонена')},b)}
- else if(f.id==='invite-form'){const d=new FormData(f);run(async()=>{await backend.setInvite(d.get('email'),d.get('role'),{users:!!d.get('users'),moderate:!!d.get('moderate'),transfer:!!d.get('transfer')});close();notify('Доступ сохранён')},b)}
- else if(f.id==='delete-form'){const d=new FormData(f);if(d.get('confirm')!=='УДАЛИТЬ'){notify('Введите УДАЛИТЬ точно');return}run(async()=>{const ids=JSON.parse(d.get('ids'));await backend.removePoints(ids);bulkSelected.clear();close();notify('Точки удалены')},b)}
+function nav(p) {
+  if (p === 'add') {
+    if (!R().add) return;
+    const selected = page === 'points' ? listLayer : page === 'near' ? nearLayer : '';
+    if (selected) form(selected);
+    else newLayer();
+    return;
+  }
+  if (!R().active) return;
+  if (['admin', 'users', 'stats', 'moderation', 'transfer', 'bulk'].includes(p) && !R().manager) return;
+  if (p === 'transfer' && !R().transfer) return;
+  if (p === 'stats' && !R().stats) return;
+  if (p === 'bulk' && !R().remove) return;
+  close();
+  if (page !== p) {
+    if (p === 'home') trail = [];
+    else trail.push(page);
+    disposeMap();
+    page = p;
+    scrollTo(0, 0);
+  }
+  render();
+}
+function row(icon, title, sub, navName, extra = '') {
+  return (
+    '<button class="row" data-nav="' +
+    esc(navName) +
+    '"><span class="thumb">' +
+    icon +
+    '</span><span class="fill"><strong>' +
+    esc(title) +
+    '</strong>' +
+    (sub ? '<small>' + esc(sub) + '</small>' : '') +
+    '</span>' +
+    extra +
+    '<span class="arrow">›</span></button>'
+  );
+}
+function render() {
+  if (!R().active) return;
+  const focus = document.activeElement,
+    restore = ['search', 'near-search', 'home-search', 'queue-search'].includes(focus.id)
+      ? { id: focus.id, v: focus.value, start: focus.selectionStart }
+      : null;
+  if (restore)
+    queueMicrotask(() => {
+      const input = document.getElementById(restore.id);
+      if (input) {
+        input.value = restore.v;
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(restore.start, restore.start);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+  if (
+    (page === 'stats' && !R().stats) ||
+    (page === 'transfer' && !R().transfer) ||
+    (page === 'bulk' && !R().remove)
+  )
+    page = 'home';
+  $('#back').hidden = page === 'home';
+  for (const b of document.querySelectorAll('.tabs [data-nav]'))
+    b.classList.toggle(
+      'active',
+      b.dataset.nav === page ||
+        (b.dataset.nav === 'settings' &&
+          ['admin', 'users', 'stats', 'moderation', 'transfer', 'bulk', 'mine'].includes(page)),
+    );
+  const out = $('#screen');
+  if (page === 'home') out.innerHTML = home();
+  else if (page === 'near') {
+    disposeMap();
+    out.innerHTML = nearby();
+    renderResults('near');
+    if (nearMode === 'map' && mapAllowed) openMap();
+  } else if (page === 'points') {
+    disposeMap();
+    out.innerHTML = allPoints();
+    renderResults('points');
+    if (listMode === 'map') catalogMap();
+  } else if (page === 'settings') out.innerHTML = settings();
+  else if (page === 'admin') out.innerHTML = admin();
+  else if (page === 'moderation') out.innerHTML = moderation();
+  else if (page === 'mine') out.innerHTML = moderation(true);
+  else if (page === 'users') out.innerHTML = users();
+  else if (page === 'stats') out.innerHTML = stats();
+  else if (page === 'transfer') out.innerHTML = transfer();
+  else if (page === 'bulk') out.innerHTML = bulk();
+  else {
+    page = 'home';
+    out.innerHTML = home();
+  }
+}
+function home() {
+  const rr = R(),
+    pending = state.requests.filter((x) => x.status === 'pending').length;
+  return (
+    dashboard() +
+    reminder() +
+    (rr.manager
+      ? '<div class="section-title">Управление</div><div class="card home-admin">' +
+        row(
+          '✓',
+          'Заявки',
+          'На проверку',
+          'moderation',
+          pending ? '<span class="badge pending">' + pending + '</span>' : '',
+        ) +
+        row('♙', 'Пользователи', 'Роли и доступ', 'users') +
+        (R().stats ? row('▥', 'Статистика', 'Активность водителей', 'stats') : '') +
+        (R().owner ? rowAction('▦', 'Настроить слои', 'Названия и порядок', 'layers') : '') +
+        (rr.transfer ? row('⇅', 'Импорт / экспорт', 'Резервная копия', 'transfer') : '') +
+        '</div>'
+      : rr.write
+        ? '<div class="card">' +
+          row(
+            '✓',
+            'Мои заявки',
+            'Статусы предложений',
+            'mine',
+            pending ? '<span class="badge">' + pending + '</span>' : '',
+          ) +
+          '</div>'
+        : '') +
+    '<div class="section-title">Приложение</div><div class="card">' +
+    row('⚙︎', 'Настройки', ROLE_LABEL[state.member.role], 'settings') +
+    '</div>'
+  );
+}
+const layerSelect = (kind, selected) =>
+  '<select aria-label="Слой" id="' +
+  kind +
+  '-layer"><option value="">Все слои</option>' +
+  LAYERS.map(
+    (l) =>
+      '<option ' +
+      (selected === l.name ? 'selected' : '') +
+      ' value="' +
+      esc(l.name) +
+      '">' +
+      l.icon +
+      ' ' +
+      esc(l.title || l.name) +
+      '</option>',
+  ).join('') +
+  '</select>';
+function nearby() {
+  return (
+    '<h1>Что рядом?</h1><p class="subtitle">Расстояние по прямой, не по маршруту</p><div class="controls"><div class="card pad"><div class="request-head"><strong>Моё местоположение</strong>' +
+    (pos ? '<span class="badge positive">✓ Выбрано</span>' : '') +
+    '</div><p class="tiny" id="position">' +
+    (pos ? esc(formatCoordinates(pos)) : 'Координаты только по запросу; не отправляются в общую базу.') +
+    '</p><div class="inline"><button class="primary" data-action="gps">⌖ Моя позиция</button><button class="ghost" data-action="manualCoords">Координаты</button>' +
+    (pos ? '<button class="ghost" data-action="clearPos">Сброс</button>' : '') +
+    '</div></div><div class="seg" aria-label="Радиус">' +
+    RADII.map(
+      (n) =>
+        '<button data-radius="' +
+        n +
+        '" ' +
+        (n === radius ? 'class="active" aria-pressed="true"' : 'aria-pressed="false"') +
+        '>' +
+        n +
+        ' км</button>',
+    ).join('') +
+    '</div>' +
+    searchBox('near-search', nearQuery) +
+    layerSelect('near', nearLayer) +
+    '<div class="seg"><button data-mode="list" class="' +
+    (nearMode === 'list' ? 'active' : '') +
+    '">☷ Список</button><button data-mode="map" class="' +
+    (nearMode === 'map' ? 'active' : '') +
+    '">⌖ Карта</button></div></div><div id="near-map" ' +
+    (nearMode === 'map' ? '' : 'hidden') +
+    '><div id="map" class="map-box"><div class="placeholder"><h2>Карта OpenStreetMap</h2><p>Плитки внешней карты раскрывают район просмотра. Названия и заметки не передаются. Поиск списком доступен без карты.</p><button class="primary" data-action="openMap">Открыть карту</button></div></div><p class="tiny">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> · без грузовой маршрутизации.</p></div><div id="result-count" class="result-count"></div><div id="result-list" ' +
+    (nearMode === 'map' ? 'hidden' : '') +
+    '></div>'
+  );
+}
+function allPoints() {
+  return (
+    '<div class="request-head"><h1>' +
+    esc(listLayer ? titleOf(listLayer) : 'Все точки') +
+    '</h1>' +
+    (R().add ? '<button class="primary" data-nav="add">＋</button>' : '') +
+    '</div><p class="subtitle">Поиск по названию и примечаниям</p><div class="controls"><input type="search" id="search" placeholder="Поиск по точкам" value="' +
+    esc(query) +
+    '" aria-label="Поиск по точкам">' +
+    layerSelect('points', listLayer) +
+    '<div class="chips"><button class="chip ' +
+    (!facility ? 'active' : '') +
+    '" data-facility="">Все удобства</button>' +
+    FACILITIES.map(
+      (k) =>
+        '<button class="chip ' +
+        (facility === k ? 'active' : '') +
+        '" data-facility="' +
+        esc(k) +
+        '">' +
+        esc(k) +
+        '</button>',
+    ).join('') +
+    '</div></div><div class="seg">' +
+    ['list', 'map']
+      .map(
+        (m, i) =>
+          '<button data-view-mode="' +
+          m +
+          '" class="' +
+          (listMode === m ? 'active' : '') +
+          '">' +
+          ['Список', 'Карта'][i] +
+          '</button>',
+      )
+      .join('') +
+    '</div>' +
+    (listMode === 'map' ? '<div id="map" class="map-box"></div>' : '') +
+    '<div id="result-count"  class="result-count"></div><div id="result-list"></div>'
+  );
+}
+function results(kind) {
+  if (kind === 'near' && !pos) return [];
+  return filterPoints(
+    state.points,
+    kind === 'near'
+      ? { pos, radius, layer: nearLayer, query: nearQuery }
+      : { layer: listLayer, query, facility },
+  );
+}
+function pointRow(p, d, bulk = false) {
+  const c = p.content,
+    l = layer(c.category),
+    fac = categoryFields(c.category)
+      .filter((k) => c.facilityStatus[k] === 'yes')
+      .join(' · ');
+  return (
+    '<button class="row point-row" ' +
+    (bulk ? 'data-bulk="' + esc(p.id) + '"' : 'data-point="' + esc(p.id) + '"') +
+    '><span class="layer-icon" style="background:' +
+    l.color +
+    '">' +
+    l.icon +
+    '</span><span class="fill"><strong>' +
+    esc(c.name) +
+    '</strong><small>' +
+    esc(titleOf(c.category) + (fac ? ' · ' + fac : '')) +
+    '</small></span>' +
+    (bulk
+      ? '<span class="badge">' + (bulkSelected.has(p.id) ? '✓' : 'Выбрать') + '</span>'
+      : d !== null
+        ? '<span class="distance">' + fmtDist(d) + '</span>'
+        : '') +
+    '<span class="arrow">›</span></button>'
+  );
+}
+function renderResults(kind) {
+  const items = results(kind),
+    el = $('#result-list'),
+    count = $('#result-count');
+  if (!el || !count) return;
+  count.textContent =
+    kind === 'near' && !pos ? 'Сначала выберите местоположение' : 'Найдено: ' + items.length;
+  if (kind === 'points' && listMode === 'map') {
+    el.hidden = true;
+    if (map) redrawMap(items);
+    return;
+  }
+  el.innerHTML = items.length
+    ? '<div class="card">' + items.map(({ p, d }) => pointRow(p, d)).join('') + '</div>'
+    : '<div class="card empty">' +
+      (kind === 'near' && !pos
+        ? 'Выберите текущую позицию или введите координаты.'
+        : 'Точек не найдено. Измените фильтр.') +
+      '</div>';
+  if (kind === 'near' && map) redrawMap(items);
+}
+async function gps(forForm = false) {
+  if (!navigator.geolocation) {
+    notify('Геолокация недоступна. Введите координаты вручную.');
+    return;
+  }
+  notify('Определяем местоположение…');
+  navigator.geolocation.getCurrentPosition(
+    (p) => {
+      const v = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6) };
+      if (forForm) {
+        if (!$('#point-form')) return;
+        $('#point-form').elements.coords.value = formatCoordinates(v);
+        preview();
+      } else {
+        pos = v;
+        if (page !== 'near') nav('near');
+        else render();
+      }
+      notify('Координаты определены');
+    },
+    (e) =>
+      notify(
+        e.code === 1
+          ? 'Доступ к GPS запрещён. Введите координаты вручную.'
+          : 'Не удалось определить GPS. Введите координаты вручную.',
+      ),
+    { enableHighAccuracy: true, timeout: 14000, maximumAge: 15000 },
+  );
+}
+function manualCoords() {
+  modal(
+    'Координаты',
+    '<form id="coord-form"><div class="field"><label>Широта, долгота</label><input name="coords" required placeholder="52.2297, 21.0122" value="' +
+      esc(pos ? formatCoordinates(pos) : '') +
+      '"></div><button class="primary wide" type="submit">Найти точки</button></form>',
+  );
+}
+function disposeMap() {
+  if (map) {
+    map.remove();
+    map = null;
+    mapLayer = null;
+  }
+}
+let leafletPromise = null;
+function loadLeaflet() {
+  if (globalThis.L) return Promise.resolve();
+  if (!leafletPromise)
+    leafletPromise = new Promise((res, rej) => {
+      const css = document.createElement('link');
+      css.rel = 'stylesheet';
+      css.href = './leaflet.css';
+      document.head.append(css);
+      const s = document.createElement('script');
+      s.src = './leaflet.js';
+      s.onload = res;
+      s.onerror = () => {
+        leafletPromise = null;
+        rej(Error('Не удалось загрузить карту'));
+      };
+      document.head.append(s);
+    });
+  return leafletPromise;
+}
+async function openMap() {
+  if (page !== 'near' || nearMode !== 'map') return;
+  mapAllowed = true;
+  if (!pos) {
+    notify('Сначала выберите позицию');
+    return;
+  }
+  try {
+    await loadLeaflet();
+    if (page !== 'near' || nearMode !== 'map' || !pos || !R().active) return;
+    const mapEl = $('#map');
+    if (!mapEl) return;
+    mapEl.innerHTML = '';
+    map = L.map(mapEl, { maxZoom: 19, zoomControl: true }).setView([pos.lat, pos.lng], 10);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      detectRetina: false,
+      updateWhenIdle: true,
+    })
+      .addTo(map)
+      .on('tileerror', () => notify('Картографические плитки недоступны. Список остаётся доступен.'));
+    mapLayer = L.layerGroup().addTo(map);
+    redrawMap(results('near'));
+    const circle = L.circle([pos.lat, pos.lng], { radius: radius * 1000 });
+    map.fitBounds(circle.getBounds(), { padding: [10, 10], maxZoom: 14 });
+  } catch (e) {
+    mapAllowed = false;
+    fail(e);
+  }
+}
+function redrawMap(items) {
+  if (!mapLayer) return;
+  mapLayer.clearLayers();
+  if (page === 'points') {
+    if (items.length)
+      map.fitBounds(
+        items.map(({ p }) => [p.content.lat, p.content.lng]),
+        { padding: [24, 24], maxZoom: 16 },
+      );
+  } else {
+    L.circle([pos.lat, pos.lng], {
+      radius: radius * 1000,
+      color: '#1263e9',
+      fillOpacity: 0.07,
+      weight: 1,
+    }).addTo(mapLayer);
+    L.circleMarker([pos.lat, pos.lng], {
+      radius: 6,
+      color: '#fff',
+      fillColor: '#1263e9',
+      fillOpacity: 1,
+      weight: 2,
+    })
+      .bindTooltip('Ваша позиция')
+      .addTo(mapLayer);
+  }
+  for (const { p, d } of items) {
+    const l = layer(p.content.category),
+      marker = L.circleMarker([p.content.lat, p.content.lng], {
+        radius: 7,
+        color: l.color,
+        fillOpacity: 0.9,
+        weight: 2,
+      }).addTo(mapLayer),
+      button = document.createElement('button');
+    button.textContent = p.content.name + (d == null ? '' : ' · ' + fmtDist(d));
+    button.addEventListener('click', () => details(p.id));
+    marker.bindTooltip(button);
+    marker.on('click', () => details(p.id));
+  }
+}
+function newLayer() {
+  modal(
+    'Новая точка',
+    '<p class="subtitle">Выберите слой</p><div class="card">' +
+      LAYERS.map(
+        (l) =>
+          '<button class="row" data-new-layer="' +
+          esc(l.name) +
+          '"><span class="thumb" style="background:' +
+          l.color +
+          ';color:white">' +
+          l.icon +
+          '</span><span class="fill"><strong>' +
+          esc(l.title || l.name) +
+          '</strong></span><span class="arrow">›</span></button>',
+      ).join('') +
+      '</div>',
+  );
+}
+const labelData = (k, v) =>
+  '<div class="data-row"><span>' + esc(k) + '</span><span>' + esc(v || '—') + '</span></div>';
+function details(id) {
+  const p = state.points.find((x) => x.id === id);
+  if (!p) {
+    notify('Точка недоступна');
+    return;
+  }
+  modalPoint = p;
+  const c = p.content,
+    l = layer(c.category);
+  let rows = '';
+  if (isParking(c.category))
+    rows += labelData(
+      'Парковка',
+      c.parkingFeeMode + (c.parkingAmount ? ' · ' + c.parkingAmount + ' ' + c.parkingCurrency : ''),
+    );
+  if (hasHours(c.category)) rows += labelData('Время работы', (c.opens || '—') + '–' + (c.closes || '—'));
+  for (const k of categoryFields(c.category)) rows += labelData(k, TRI_LABEL[c.facilityStatus[k]]);
+  if (isLoading(c.category))
+    rows += labelData(
+      'Референс-номер',
+      { yes: 'Нужен', no: 'Не нужен', unknown: 'Неизвестно' }[c.referenceRequired],
+    );
+  const d = pos ? distance(pos, c) : null;
+  modal(
+    'Карточка точки',
+    '<div class="detail-head"><span class="layer-icon" style="background:' +
+      l.color +
+      '">' +
+      l.icon +
+      '</span><div><h2>' +
+      esc(c.name) +
+      '</h2><small>' +
+      esc(titleOf(c.category)) +
+      (d !== null ? ' · ' + fmtDist(d) : '') +
+      '</small></div></div><button class="blue" data-action="copyCoords">' +
+      esc(formatCoordinates(c)) +
+      ' ⧉</button>' +
+      (rows ? '<div class="card pad">' + rows + '</div>' : '') +
+      '<div class="section-title">Примечание</div><div class="card pad list-note">' +
+      esc(c.notes || 'Нет примечания') +
+      '</div><div class="section-title">Информация</div><div class="card pad">' +
+      labelData('Добавил', p.imported ? p.source.meta?.originalAuthor || 'Импорт' : p.authorName) +
+      labelData(
+        'Создано',
+        fmtDate(p.imported ? p.source.meta?.originalCreatedAt || p.createdAt : p.createdAt),
+      ) +
+      labelData('Обновлено', fmtDate(p.updatedAt)) +
+      labelData('Версия', String(p.version)) +
+      '</div><div class="stack" style="margin-top:11px"><a class="primary" rel="noopener noreferrer" target="_blank" href="https://www.google.com/maps/dir/?api=1&amp;destination=' +
+      encodeURIComponent(c.lat + ',' + c.lng) +
+      '">Маршрут в Google Maps ↗</a><div class="split"><button class="ghost" data-action="copyCoords">Координаты</button><button class="ghost" data-action="copyDescription">Описание</button></div><button class="secondary wide" data-action="share">Поделиться карточкой</button><div class="split"><button class="ghost" data-action="sharePos">Отправить координаты</button><button class="ghost" data-action="shareNote">Отправить описание</button></div><button class="ghost wide" data-history="' +
+      esc(p.id) +
+      '">История изменений</button>' +
+      (R().edit
+        ? '<button class="ghost wide" data-edit="' +
+          esc(p.id) +
+          '">' +
+          (R().publish ? 'Редактировать точку' : 'Предложить правку') +
+          '</button>'
+        : '') +
+      (R().remove
+        ? '<button class="ghost danger wide" data-delete="' + esc(p.id) + '">Удалить точку</button>'
+        : '') +
+      '</div>',
+  );
+  modalPoint = p;
+  if (!R().copy)
+    document.querySelectorAll('#dialog [data-action^=copy]').forEach((x) => {
+      if (x.dataset.action === 'copyCoords' && x.classList.contains('blue')) {
+        x.disabled = true;
+        x.textContent = formatCoordinates(c);
+      } else x.remove();
+    });
+  if (!R().share) document.querySelectorAll('#dialog [data-action^=share]').forEach((x) => x.remove());
+}
+function radio(name, choices, value) {
+  return (
+    '<div class="choice">' +
+    choices
+      .map(
+        ([v, l]) =>
+          '<label><input type="radio" name="' +
+          esc(name) +
+          '" value="' +
+          esc(v) +
+          '" ' +
+          (v === value ? 'checked' : '') +
+          '><span>' +
+          esc(l) +
+          '</span></label>',
+      )
+      .join('') +
+    '</div>'
+  );
+}
+const field = (label, content) => '<div class="field"><label>' + esc(label) + '</label>' + content + '</div>';
+function layerFields(c) {
+  let s = '';
+  if (isParking(c.category)) {
+    s += field(
+      'Парковка',
+      radio(
+        'parkingFeeMode',
+        FEE_MODES.map((x) => [x, x]),
+        c.parkingFeeMode,
+      ),
+    );
+    s +=
+      '<div id="price-fields" class="field-pair" ' +
+      (c.parkingFeeMode === 'Платно' ? '' : 'hidden') +
+      '>' +
+      field(
+        'Стоимость',
+        '<input name="parkingAmount" inputmode="decimal" placeholder="10.00" value="' +
+          esc(c.parkingAmount) +
+          '">',
+      ) +
+      field(
+        'Валюта',
+        '<select name="parkingCurrency">' +
+          CURRENCIES.map(
+            (x) => '<option ' + (x === c.parkingCurrency ? 'selected' : '') + '>' + x + '</option>',
+          ).join('') +
+          '</select>',
+      ) +
+      '</div>';
+  }
+  if (hasHours(c.category))
+    s +=
+      '<div class="field-pair">' +
+      field('Начало работы', '<input type="time" name="opens" value="' + esc(c.opens) + '">') +
+      field('Конец работы', '<input type="time" name="closes" value="' + esc(c.closes) + '">') +
+      '</div>';
+  for (const k of categoryFields(c.category))
+    s += field(
+      k,
+      radio(
+        'facility-' + k,
+        TRI.map((x) => [x, TRI_LABEL[x]]),
+        c.facilityStatus?.[k] || 'unknown',
+      ),
+    );
+  if (isLoading(c.category))
+    s += field(
+      'Нужен референс-номер?',
+      radio(
+        'referenceRequired',
+        [
+          ['unknown', 'Неизвестно'],
+          ['yes', 'Да'],
+          ['no', 'Нет'],
+        ],
+        c.referenceRequired,
+      ),
+    );
+  return s;
+}
+function form(category, existing = null, request = null) {
+  if (request ? !R().moderate : existing ? !R().edit : !R().add) return;
+  const c = existing ? structuredClone(existing.content) : blankContent(category, pos);
+  editDraft = { existing, c, request };
+  modal(
+    request
+      ? 'Исправить заявку'
+      : existing
+        ? R().publish
+          ? 'Редактировать точку'
+          : 'Предложить правку'
+        : 'Новая точка',
+    '<form id="point-form">' +
+      field(
+        'Название *',
+        '<input name="name" maxlength="160" required placeholder="Название точки" value="' +
+          esc(c.name) +
+          '">',
+      ) +
+      field(
+        'Слой',
+        '<select name="category">' +
+          LAYERS.map(
+            (l) =>
+              '<option value="' +
+              esc(l.name) +
+              '" ' +
+              (l.name === c.category ? 'selected' : '') +
+              '>' +
+              l.icon +
+              ' ' +
+              esc(l.title || l.name) +
+              '</option>',
+          ).join('') +
+          '</select>',
+      ) +
+      field(
+        'Координаты *',
+        '<input name="coords" required placeholder="52.2297, 21.0122" value="' +
+          esc(c.lat !== '' ? formatCoordinates(c) : '') +
+          '">',
+      ) +
+      '<button type="button" class="ghost wide" data-action="formGps">⌖ Текущая позиция</button><div id="preview" hidden></div><div id="layer-fields">' +
+      layerFields(c) +
+      '</div>' +
+      field(
+        'Примечание',
+        '<textarea name="notes" rows="7" placeholder="Полезные подробности, без паролей и личных данных.">' +
+          esc(c.notes) +
+          '</textarea>',
+      ) +
+      (request || R().publish
+        ? ''
+        : field(
+            'Комментарий к заявке',
+            '<textarea name="comment" rows="2" maxlength="4000" placeholder="Что изменилось и почему?"></textarea>',
+          )) +
+      '<p class="tiny">' +
+      (request
+        ? 'Исходное предложение сохранится в заявке.'
+        : R().publish
+          ? 'Изменение опубликуется непосредственно.'
+          : 'Точка или правка появится после утверждения.') +
+      '</p><button class="primary wide" type="submit">' +
+      (request ? 'Утвердить с правками' : R().publish ? 'Сохранить' : 'Отправить на проверку') +
+      '</button></form>',
+  );
+  editDraft = { existing, c, request };
+  preview();
+}
+function collect(form, validate = true) {
+  const d = new FormData(form),
+    prev = editDraft.c,
+    c = {
+      ...prev,
+      name: d.get('name'),
+      category: d.get('category'),
+      notes: d.get('notes'),
+      parkingFeeMode: d.get('parkingFeeMode') ?? 'Неизвестно',
+      parkingAmount: d.get('parkingAmount') ?? '',
+      parkingCurrency: d.get('parkingCurrency') ?? 'EUR',
+      opens: d.get('opens') ?? '',
+      closes: d.get('closes') ?? '',
+      referenceRequired: d.get('referenceRequired') ?? 'unknown',
+      facilityStatus: Object.fromEntries(FACILITIES.map((k) => [k, d.get('facility-' + k) ?? 'unknown'])),
+    };
+  if (validate) return normalizeContent({ ...c, ...parseCoordinates(d.get('coords')) });
+  try {
+    Object.assign(c, parseCoordinates(d.get('coords')));
+  } catch {}
+  return c;
+}
+function requestDiff(r) {
+  return diffContent(r.before, r.after)
+    .map(
+      (x) =>
+        '<div class="tiny">' +
+        esc(x.label) +
+        '</div><div class="diff"><div class="diff-before">' +
+        esc(x.before ?? '—') +
+        '</div><div class="diff-after">' +
+        esc(x.after ?? '—') +
+        '</div></div>',
+    )
+    .join('');
+}
+function requestRow(r) {
+  return (
+    '<button class="row" data-request="' +
+    esc(r.id) +
+    '"><span class="thumb">' +
+    (r.kind === 'new' ? '+' : '✎') +
+    '</span><span class="fill"><strong>' +
+    esc(r.after.name) +
+    '</strong><small>' +
+    esc(r.authorName) +
+    ' · ' +
+    fmtDate(r.createdAt) +
+    '</small></span><span class="badge ' +
+    r.status +
+    '">' +
+    { pending: 'Ожидает', approved: 'Принято', rejected: 'Отклонено' }[r.status] +
+    '</span><span class="arrow">›</span></button>'
+  );
+}
+function moderation(mine = false) {
+  const rr = R(),
+    req = state.requests
+      .filter((r) => !mine || r.authorEmail === state.user.email)
+      .sort(
+        (a, b) =>
+          (a.status === 'pending' ? -1 : 1) - (b.status === 'pending' ? -1 : 1) ||
+          b.createdAt.localeCompare(a.createdAt),
+      );
+  return (
+    '<h1>' +
+    (mine ? 'Мои заявки' : 'Заявки') +
+    '</h1><p class="subtitle">' +
+    (mine
+      ? 'История отправленных предложений'
+      : rr.moderate
+        ? 'Проверка новых точек и правок'
+        : 'Просмотр заявок · без права решений') +
+    '</p>' +
+    (!mine && rr.moderate ? quick(req) : '') +
+    '<input type="search" id="queue-search" placeholder="Поиск по заявкам"><div class="card" id="queue-list">' +
+    (req.length ? req.map(requestRow).join('') : '<div class="empty">Нет заявок</div>') +
+    '</div>'
+  );
+}
+function requestDetail(id) {
+  const r = state.requests.find((x) => x.id === id);
+  if (!r) return;
+  const cur = state.points.find((p) => p.id === r.pointId),
+    conflict =
+      r.status === 'pending' &&
+      (r.kind === 'new' ? !!cur : !cur || cur.version !== r.baseVersion || !contentEquals(cur, r.before));
+  modal(
+    'Заявка на ' + (r.kind === 'new' ? 'новую точку' : 'правку'),
+    '<div class="request-head"><strong>' +
+      esc(r.after.name) +
+      '</strong><span class="badge ' +
+      r.status +
+      '">' +
+      { pending: 'Ожидает', approved: 'Принято', rejected: 'Отклонено' }[r.status] +
+      '</span></div>' +
+      labelData('Автор', r.authorName) +
+      labelData('Отправлено', fmtDate(r.createdAt)) +
+      labelData('Комментарий', r.comment || '—') +
+      '<h2>Было → Стало</h2>' +
+      requestDiff(r) +
+      (r.decision?.published
+        ? '<h2>Правки проверяющего</h2>' + requestDiff({ before: r.after, after: r.decision.published })
+        : '') +
+      (conflict
+        ? '<p class="note danger">Версия точки уже изменилась. Утверждение запрещено; отклоните заявку и попросите водителя подать новую.</p>'
+        : '') +
+      (r.decision
+        ? '<div class="card pad">' +
+          labelData('Проверил', r.decision.actorName) +
+          labelData('Решение', fmtDate(r.decision.createdAt)) +
+          labelData('Причина', r.decision.reason) +
+          '</div>'
+        : '') +
+      (r.status === 'pending' && R().moderate
+        ? '<form id="decision-form" data-id="' +
+          esc(id) +
+          '">' +
+          field('Причина решения', '<textarea name="reason" maxlength="4000" rows="3"></textarea>') +
+          '<button type="button" class="ghost wide" data-fix="' +
+          esc(id) +
+          '" ' +
+          (conflict ? 'disabled' : '') +
+          '>Исправить перед публикацией</button><div class="split"><button type="submit" class="primary" name="decision" value="approve" ' +
+          (conflict ? 'disabled' : '') +
+          '>Утвердить</button><button type="submit" class="danger-btn" name="decision" value="reject">Отклонить</button></div></form>'
+        : ''),
+  );
+}
+function historyPoint(id) {
+  const hs = state.history
+    .filter((h) => h.pointId === id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  modal(
+    'История изменений',
+    hs.length
+      ? hs
+          .map(
+            (h) =>
+              '<div class="card pad" style="margin-bottom:9px"><strong>' +
+              esc(
+                {
+                  create: 'Создание',
+                  edit: 'Редактирование',
+                  approve: 'Утверждение',
+                  reject: 'Отклонение',
+                  delete: 'Удаление',
+                  import: 'Импорт',
+                }[h.kind] || h.kind,
+              ) +
+              '</strong><p class="tiny">' +
+              esc(h.actorName) +
+              ' · ' +
+              fmtDate(h.createdAt) +
+              '</p>' +
+              (h.reason ? '<p class="list-note">' + esc(h.reason) + '</p>' : '') +
+              (h.after
+                ? diffContent(h.before, h.after)
+                    .map(
+                      (x) =>
+                        '<div class="tiny">' +
+                        esc(x.label) +
+                        '</div><div class="diff"><div class="diff-before">' +
+                        esc(x.before ?? '—') +
+                        '</div><div class="diff-after">' +
+                        esc(x.after ?? '—') +
+                        '</div></div>',
+                    )
+                    .join('')
+                : '') +
+              '</div>',
+          )
+          .join('')
+      : '<div class="empty">История пока отсутствует</div>',
+  );
+}
+function admin() {
+  return (
+    '<h1>Управление</h1><div class="card">' +
+    row('✓', 'Заявки', 'Модерация', 'moderation') +
+    row('♙', 'Пользователи', 'Приглашения и права', 'users') +
+    (R().stats ? row('▥', 'Статистика', 'Активность', 'stats') : '') +
+    (R().owner ? rowAction('▦', 'Настроить слои', 'Названия и порядок', 'layers') : '') +
+    (R().transfer ? row('⇅', 'Импорт и экспорт', 'KML и JSON', 'transfer') : '') +
+    (R().remove ? row('×', 'Удаление точек', 'Выбор точек', 'bulk') : '') +
+    '</div>'
+  );
+}
+function users() {
+  return (
+    '<h1>Пользователи</h1><p class="subtitle">Приглашения, роли и индивидуальные права</p>' +
+    (R().users
+      ? '<button class="primary wide" data-action="newInvite">＋ Пригласить по email</button>'
+      : '<p class="note">У вас право просмотра. Изменять доступ может владелец или уполномоченный администратор.</p>') +
+    '<div class="section-title">Владелец</div><div class="card"><div class="row"><span class="thumb">♛</span><span class="fill"><strong>Владелец</strong><small>Полный доступ</small></span></div></div><div class="section-title">Участники · ' +
+    state.invites.length +
+    '</div><div class="card">' +
+    (state.invites.length
+      ? state.invites
+          .map(
+            (inv) =>
+              '<button class="row" data-invite="' +
+              esc(inv.email) +
+              '"><span class="thumb">♙</span><span class="fill"><strong>' +
+              esc(inv.name || inv.email) +
+              '</strong><small>' +
+              esc(inv.email) +
+              ' · ' +
+              esc(ROLE_LABEL[inv.role]) +
+              '</small></span><span class="badge ' +
+              (inv.role === 'blocked' ? 'rejected' : inv.lastSeen ? 'approved' : 'pending') +
+              '">' +
+              (inv.permissions?.until > Date.now()
+                ? 'Заморожен'
+                : inv.role === 'blocked'
+                  ? 'Блок'
+                  : inv.lastSeen
+                    ? 'Активен'
+                    : 'Приглашён') +
+              '</span><span class="arrow">›</span></button>',
+          )
+          .join('')
+      : '<div class="empty">Нет приглашений</div>') +
+    '</div>'
+  );
+}
+function inviteForm(inv = null) {
+  const can = R().users && (R().owner || inv?.role !== 'admin');
+  const roles = R().owner
+    ? ['admin', 'contributor', 'viewer', 'blocked']
+    : ['contributor', 'viewer', 'blocked'];
+  if (!can) {
+    modal(
+      'Профиль участника',
+      labelData('Email', inv?.email) +
+        labelData('Роль', ROLE_LABEL[inv?.role]) +
+        labelData('Управление пользователями', inv?.permissions?.users ? 'Да' : 'Нет') +
+        labelData('Модерация', inv?.permissions?.moderate ? 'Да' : 'Нет') +
+        labelData('Импорт и экспорт', inv?.permissions?.transfer ? 'Да' : 'Нет'),
+    );
+    return;
+  }
+  modal(
+    inv ? 'Настройки участника' : 'Пригласить участника',
+    '<form id="invite-form">' +
+      field(
+        'Email Google',
+        '<input type="email" name="email" required maxlength="254" value="' +
+          esc(inv?.email || '') +
+          '" ' +
+          (inv ? 'readonly' : '') +
+          ' placeholder="name@gmail.com">',
+      ) +
+      field(
+        'Роль',
+        '<select name="role">' +
+          roles
+            .map(
+              (x) =>
+                '<option value="' +
+                x +
+                '" ' +
+                ((inv?.role || 'contributor') === x ? 'selected' : '') +
+                '>' +
+                ROLE_LABEL[x] +
+                '</option>',
+            )
+            .join('') +
+          '</select>',
+      ) +
+      grantForm(inv) +
+      '<p class="note">Войти сможет только указанный подтверждённый Google-аккаунт. Владелец не меняется.</p><button class="primary wide" type="submit">Сохранить доступ</button>' +
+      (inv
+        ? '<button type="button" class="ghost danger wide" style="margin-top:9px" data-remove-invite="' +
+          esc(inv.email) +
+          '">Удалить доступ</button>'
+        : '') +
+      '</form>',
+  );
+}
+function stats() {
+  const s = statistics(state.requests, state.points, state.history);
+  return (
+    '<h1>Статистика</h1><p class="subtitle">Счётчики на основе опубликованных точек, заявок и решений</p><div class="card home-counter"><div><strong>' +
+    s.imported +
+    '</strong><small>Исторических импортированных точек</small></div><span class="counter-icon">⇅</span></div><div class="section-title">Участники</div>' +
+    (s.people.length
+      ? s.people
+          .map(
+            (x) =>
+              '<div class="card stats-card" style="margin-bottom:9px"><strong>' +
+              esc(x.name) +
+              '</strong><p class="tiny">' +
+              esc(x.email) +
+              '</p><div class="stats-grid"><div><b>' +
+              x.added +
+              '</b>Добавлено</div><div><b>' +
+              x.newApproved +
+              '</b>Утверждено</div><div><b>' +
+              x.newPending +
+              '</b>Ожидает</div><div><b>' +
+              x.newRejected +
+              '</b>Отклонено</div><div><b>' +
+              x.edits +
+              '</b>Правок</div><div><b>' +
+              x.editApproved +
+              '</b>Принято правок</div><div><b>' +
+              x.editPending +
+              '</b>Правки ожидают</div><div><b>' +
+              x.editRejected +
+              '</b>Правки отклонены</div><div><b>' +
+              x.decisions +
+              '</b>Решений</div></div><button class="ghost wide" style="margin-top:8px" data-user-stat="' +
+              esc(x.email || x.uid) +
+              '">Активность</button></div>',
+          )
+          .join('')
+      : '<div class="card empty">Пока нет активности</div>')
+  );
+}
+function userStat(email) {
+  const rs = state.requests.filter((r) => r.authorEmail === email || r.authorUid === email);
+  const hs = state.history.filter((h) => h.actorEmail === email || h.actorUid === email);
+  modal(
+    'Активность участника',
+    '<h2>Заявки</h2><div class="card">' +
+      (rs.length ? rs.map(requestRow).join('') : '<div class="empty">Нет заявок</div>') +
+      '</div><h2>История действий</h2><div class="card pad">' +
+      (hs.length ? hs.map((h) => labelData(h.kind, fmtDate(h.createdAt))).join('') : 'Нет действий') +
+      '</div>',
+  );
+}
+function transfer() {
+  return (
+    '<h1>Импорт и экспорт</h1><p class="subtitle">Google My Maps не меняется. Файлы содержат закрытые данные.</p><div class="card">' +
+    rowAction('↓', 'Экспорт KMZ', 'Архив с точками по слоям', 'exportKmz') +
+    rowAction('↓', 'Экспорт KML', 'Слои, координаты и поля', 'exportKml') +
+    rowAction('↓', 'Резервная копия JSON', 'Точки, метаданные, записи без координат', 'exportJson') +
+    rowAction('↑', 'Импорт файла', 'KML / KMZ / JSON / CSV · сначала предпросмотр', 'importFile') +
+    '</div><div class="section-title">Обновить Google My Maps</div><div class="card pad">' +
+    layerSelect('csv', LAYERS[0].name) +
+    '<button class="primary wide" data-action="csv">Скачать слой CSV</button><p class="tiny">В My Maps выберите тот же слой → Повторный импорт → Заменить все объекты. Содержимое слоя на карте будет заменено данными MPoint.</p></div><p class="note">Повторный импорт не создаёт дубликаты. Конфликты не перезаписываются. Перед передачей файла проверьте примечания на личные данные и пароли.</p><p class="tiny">Точек: ' +
+    state.points.length +
+    ' · Записей без координат: ' +
+    state.unlocated.length +
+    '</p><input type="file" id="file-input" accept=".kmz,.kml,.json,.csv" hidden>'
+  );
+}
+function rowAction(icon, title, sub, action) {
+  return (
+    '<button class="row" data-action="' +
+    action +
+    '"><span class="thumb">' +
+    icon +
+    '</span><span class="fill"><strong>' +
+    esc(title) +
+    '</strong><small>' +
+    esc(sub) +
+    '</small></span><span class="arrow">›</span></button>'
+  );
+}
+function settings() {
+  return (
+    '<h1>Настройки</h1><p class="subtitle">Оформление и профиль</p><div class="card pad"><div class="request-head"><strong>' +
+    esc(state.user?.name || 'Пользователь') +
+    '</strong><span class="badge">' +
+    esc(ROLE_LABEL[state.member.role]) +
+    '</span></div><p class="tiny">' +
+    esc(state.user?.email || '') +
+    '</p></div><div class="section-title">Тема</div><div class="card">' +
+    [
+      ['system', 'Системная'],
+      ['light', 'Светлая'],
+      ['dark', 'Тёмная'],
+      ['glass', 'Liquid Glass'],
+      ['lavender', 'Лаванда'],
+      ['mint', 'Мята'],
+      ['peach', 'Персик'],
+      ['night', 'Ночь'],
+      ['sky', 'Небо'],
+    ]
+      .map(
+        ([k, l]) =>
+          '<button class="row" data-theme-value="' +
+          k +
+          '"><span class="thumb">' +
+          {
+            system: '◐',
+            light: '☀',
+            dark: '☾',
+            glass: '◇',
+            lavender: '🪻',
+            mint: '🌿',
+            peach: '🍑',
+            night: '🌙',
+            sky: '☁',
+          }[k] +
+          '</span><span class="fill"><strong>' +
+          l +
+          '</strong></span>' +
+          (theme === k ? '<span class="blue">✓</span>' : '') +
+          '</button>',
+      )
+      .join('') +
+    '</div><div class="section-title">Радиус по умолчанию</div><div class="card pad"><div class="seg">' +
+    RADII.map(
+      (n) =>
+        '<button data-default-radius="' +
+        n +
+        '" class="' +
+        ((pref.radius ?? 25) === n ? 'active' : '') +
+        '">' +
+        n +
+        ' км</button>',
+    ).join('') +
+    '</div></div>' +
+    reminderSettings() +
+    (R().manager
+      ? '<div class="section-title">Администрирование</div><div class="card">' +
+        row('▤', 'Управление', 'Роли, заявки, экспорт', 'admin') +
+        '</div>'
+      : R().write
+        ? '<div class="section-title">Активность</div><div class="card">' +
+          row('✓', 'Мои заявки', 'История предложений', 'mine') +
+          '</div>'
+        : '') +
+    '<div class="section-title">Установка PWA</div><div class="card pad"><p class="tiny">iPhone: Safari → Поделиться → На экран «Домой». Android: меню браузера → Установить приложение. Для закрытой базы требуется интернет.</p></div><button class="ghost danger wide" style="margin-top:12px" data-action="logout">Выйти из аккаунта</button>' +
+    '<p class="tiny" style="text-align:center">MPoint · Закрытая версия</p>'
+  );
+}
+function bulk() {
+  return (
+    '<h1>Удаление точек</h1><p class="note danger">Удаление невозможно отменить внутри приложения; сделайте резервную копию.</p><button class="ghost wide" data-action="bulkAll">' +
+    (bulkSelected.size === state.points.length ? 'Снять все отметки' : 'Выбрать все') +
+    '</button><button class="danger-btn wide" style="margin:8px 0" data-action="bulkDelete" ' +
+    (bulkSelected.size ? '' : 'disabled') +
+    '>Удалить ' +
+    bulkSelected.size +
+    ' точек</button><div class="card">' +
+    state.points.map((p) => pointRow(p, null, true)).join('') +
+    '</div>'
+  );
+}
+function download(data, name, type) {
+  const u = URL.createObjectURL(new Blob([data], { type })),
+    a = document.createElement('a');
+  a.href = u;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 60000);
+}
+async function copy(s) {
+  try {
+    await navigator.clipboard.writeText(s);
+    notify('Скопировано');
+  } catch {
+    modal(
+      'Скопируйте текст',
+      '<textarea id="copy-fallback" rows="10" readonly>' +
+        esc(s) +
+        '</textarea><p class="tiny">Удерживайте текст и выберите «Копировать».</p>',
+    );
+    $('#copy-fallback').select();
+  }
+}
+async function importFile(file) {
+  if (!file || !R().transfer) return;
+  try {
+    if (file.size > 32 * 1024 * 1024) throw Error('Файл больше 32 МБ');
+    const name = file.name.toLowerCase(),
+      raw = name.endsWith('.kmz')
+        ? parseImport(await extractKml(await file.arrayBuffer()), 'doc.kml')
+        : parseImport(await file.text(), name);
+    if (raw.rows.length > 1500) throw Error('До 1500 точек за один импорт');
+    const p = await prepareImport(raw.rows, state.points);
+    importDraft = { ...p, unlocated: raw.unlocated };
+    const rows = Object.entries(p.summary)
+      .map(
+        ([k, v]) =>
+          '<tr><td>' +
+          esc(k) +
+          '</td><td>' +
+          v.new +
+          '</td><td>' +
+          v.duplicate +
+          '</td><td>' +
+          v.conflict +
+          '</td><td>' +
+          v.invalid +
+          '</td></tr>',
+      )
+      .join('');
+    modal(
+      'Предпросмотр импорта',
+      '<div class="card pad"><strong>Новых: ' +
+        p.next.length +
+        '</strong><p>Дубли: ' +
+        p.duplicates.length +
+        ' · Конфликты: ' +
+        p.conflicts.length +
+        ' · Некорректные: ' +
+        p.invalid.length +
+        '</p><p class="tiny">Без координат (будут сохранены отдельно): ' +
+        raw.unlocated.length +
+        '</p><table><thead><tr><th>Слой</th><th>Новые</th><th>Дубли</th><th>Конфл.</th><th>Ошибки</th></tr></thead><tbody>' +
+        rows +
+        '</tbody></table></div>' +
+        (p.invalid.length
+          ? '<p class="note">' +
+            p.invalid
+              .slice(0, 8)
+              .map((x) => esc(x.name + ': ' + x.reason))
+              .join('<br>') +
+            '</p>'
+          : '') +
+        (p.conflicts.length
+          ? '<p class="note danger">Конфликтующие записи остаются без изменений: ' +
+            p.conflicts
+              .slice(0, 8)
+              .map((x) => esc(x.name))
+              .join(', ') +
+            '</p>'
+          : '') +
+        '<p class="tiny">Проверьте исходные заметки. Существующие точки и Google My Maps изменены не будут.</p><button class="primary wide" data-action="confirmImport" ' +
+        (p.next.length || raw.unlocated.length ? '' : 'disabled') +
+        '>Импортировать</button><p class="tiny" id="import-progress"></p>',
+    );
+    importDraft = { ...p, unlocated: raw.unlocated };
+  } catch (e) {
+    fail(e);
+  }
+}
+function deleteConfirm(ids) {
+  if (!R().remove) return;
+  modal(
+    'Подтвердите удаление',
+    '<p class="danger">Будут удалены ' +
+      ids.length +
+      ' точек. Скачайте резервную копию заранее.</p><form id="delete-form"><input type="hidden" name="ids" value="' +
+      esc(JSON.stringify(ids)) +
+      '">' +
+      field(
+        'Напечатайте УДАЛИТЬ',
+        '<input name="confirm" required autocomplete="off" placeholder="УДАЛИТЬ">',
+      ) +
+      '<button class="danger-btn wide" type="submit">Удалить окончательно</button></form>',
+  );
+}
+async function run(fn, button) {
+  if (busy) return;
+  busy = true;
+  const old = button?.textContent;
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Подождите…';
+  }
+  try {
+    await fn();
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy = false;
+    if (button?.isConnected) {
+      button.disabled = false;
+      button.textContent = old;
+    }
+  }
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled) return;
+  const d = b.dataset;
+  if (d.layer) {
+    listLayer = d.layer;
+    listMode = 'list';
+    query = facility = '';
+    nav('points');
+    return;
+  }
+  if (d.viewMode) {
+    listMode = d.viewMode;
+    render();
+    return;
+  }
+  if (d.nav) {
+    if (d.nav === 'points') {
+      query = facility = listLayer = '';
+      listMode = 'list';
+    }
+    nav(d.nav);
+    return;
+  }
+  if (d.radius) {
+    radius = +d.radius;
+    render();
+    return;
+  }
+  if (d.mode) {
+    nearMode = d.mode;
+    render();
+    return;
+  }
+  if ('facility' in d) {
+    facility = d.facility;
+    render();
+    return;
+  }
+  if (d.point) {
+    details(d.point);
+    return;
+  }
+  if (d.newLayer) {
+    form(d.newLayer);
+    return;
+  }
+  if (d.edit) {
+    form(
+      '',
+      state.points.find((p) => p.id === d.edit),
+    );
+    return;
+  }
+  if (d.history) {
+    historyPoint(d.history);
+    return;
+  }
+  if (d.request) {
+    requestDetail(d.request);
+    return;
+  }
+  if (d.invite) {
+    inviteForm(state.invites.find((i) => i.email === d.invite));
+    return;
+  }
+  if (d.themeValue) {
+    theme = d.themeValue;
+    setTheme();
+    savePref();
+    render();
+    return;
+  }
+  if (d.defaultRadius) {
+    pref.radius = +d.defaultRadius;
+    radius = pref.radius;
+    savePref();
+    render();
+    return;
+  }
+  if (d.userStat) {
+    userStat(d.userStat);
+    return;
+  }
+  if (d.delete) {
+    deleteConfirm([d.delete]);
+    return;
+  }
+  if (d.bulk) {
+    bulkSelected.has(d.bulk) ? bulkSelected.delete(d.bulk) : bulkSelected.add(d.bulk);
+    render();
+    return;
+  }
+  if (d.removeInvite) {
+    if (confirm('Удалить доступ ' + d.removeInvite + '?'))
+      run(async () => {
+        await backend.removeInvite(d.removeInvite);
+        close();
+        notify('Доступ удалён');
+      }, b);
+    return;
+  }
+  const a = d.action;
+  if (!a) return;
+  if (a === 'back') {
+    const target = trail.pop() || 'home';
+    disposeMap();
+    page = target;
+    render();
+    scrollTo(0, 0);
+    return;
+  }
+  if (a === 'close') {
+    close();
+    return;
+  }
+  if (a === 'signIn') {
+    run(() => backend.signIn(), b);
+    return;
+  }
+  if (a === 'logout') {
+    close();
+    run(() => backend.logOut(), b);
+    return;
+  }
+  if (!R().active) return;
+  if (a === 'gps') {
+    gps();
+    return;
+  }
+  if (a === 'formGps') {
+    gps(true);
+    return;
+  }
+  if (a === 'manualCoords') {
+    manualCoords();
+    return;
+  }
+  if (a === 'clearPos') {
+    pos = null;
+    mapAllowed = false;
+    render();
+    return;
+  }
+  if (a === 'openMap') {
+    openMap();
+    return;
+  }
+  if (a === 'newInvite') {
+    inviteForm();
+    return;
+  }
+  if (a === 'copyCoords' && modalPoint) {
+    copy(formatCoordinates(modalPoint.content));
+    return;
+  }
+  if (a === 'copyDescription' && modalPoint) {
+    copy(description(modalPoint.content));
+    return;
+  }
+  if (a.startsWith('share') && modalPoint) {
+    const text =
+      a === 'sharePos'
+        ? formatCoordinates(modalPoint.content)
+        : a === 'shareNote'
+          ? description(modalPoint.content)
+          : description(modalPoint.content, { coordinates: true });
+    if (navigator.share) {
+      navigator.share({ title: modalPoint.content.name, text }).catch((e) => {
+        if (e.name !== 'AbortError') copy(text);
+      });
+    } else copy(text);
+    return;
+  }
+  if (a === 'exportKml' || a === 'exportJson') {
+    if (!readyToExport()) return;
+    if (R().transfer && confirm('Скачать закрытые данные? Храните файл безопасно.')) {
+      download(
+        a === 'exportKml' ? makeKML(state.points) : makeBackup(state.points, state.unlocated),
+        a === 'exportKml' ? 'marex-points.kml' : 'marex-backup.json',
+        a === 'exportKml' ? 'application/vnd.google-earth.kml+xml' : 'application/json',
+      );
+      if (a === 'exportJson') {
+        localStorage.setItem(backupKey(), Date.now());
+        render();
+      }
+      notify('Экспорт создан');
+    }
+    return;
+  }
+  if (a === 'importFile') {
+    $('#file-input')?.click();
+    return;
+  }
+  if (a === 'confirmImport' && importDraft && R().transfer) {
+    const p = importDraft;
+    run(async () => {
+      const result = await backend.importPoints(p.next, p.unlocated, (x) => {
+        const el = $('#import-progress');
+        if (el) el.textContent = 'Сохранено ' + x.added + ' / ' + x.total + '; пропущено ' + x.skipped;
+      });
+      close();
+      notify(
+        'Импортировано ' +
+          result.added +
+          ' · Пропущено ' +
+          result.skipped +
+          ' · Без координат ' +
+          result.unlocated,
+      );
+    }, b);
+    return;
+  }
+  if (a === 'bulkAll') {
+    bulkSelected.size === state.points.length
+      ? bulkSelected.clear()
+      : state.points.forEach((p) => bulkSelected.add(p.id));
+    render();
+    return;
+  }
+  if (a === 'bulkDelete') {
+    deleteConfirm([...bulkSelected]);
+    return;
+  }
 });
-if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>console.warn('PWA shell:',e.message));
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.id === 'near-layer') {
+    nearLayer = t.value;
+    renderResults('near');
+  } else if (t.id === 'points-layer') {
+    listLayer = t.value;
+    render();
+  } else if (t.id === 'file-input') {
+    importFile(t.files[0]);
+    t.value = '';
+  } else if (t.name === 'category' && t.closest('#point-form') && editDraft) {
+    const form = t.closest('form');
+    editDraft.c = collect(form, false);
+    $('#layer-fields').innerHTML = layerFields(editDraft.c);
+  } else if (t.name === 'parkingFeeMode') {
+    $('#price-fields').hidden = t.value !== 'Платно';
+  } else if (t.name === 'role' && t.closest('#invite-form')) resetGrants(t.value);
+});
+document.addEventListener('input', (e) => {
+  if (e.target.name === 'coords') preview();
+  if (e.target.id === 'home-search') homeSearch(e.target.value);
+  if (e.target.id === 'near-search') {
+    nearQuery = e.target.value;
+    renderResults('near');
+  }
+  if (e.target.id === 'search') {
+    query = e.target.value;
+    renderResults('points');
+  }
+});
+document.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = e.target,
+    b = e.submitter;
+  if (f.id === 'coord-form') {
+    try {
+      pos = parseCoordinates(new FormData(f).get('coords'));
+      close();
+      render();
+    } catch (x) {
+      fail(x);
+    }
+  } else if (f.id === 'point-form' && editDraft) {
+    if (editDraft.request) {
+      const id = editDraft.request.id;
+      run(async () => {
+        await backend.decision(id, true, 'Исправлено при проверке', collect(f));
+        close();
+        notify('Изменения опубликованы');
+      }, b);
+      return;
+    }
+    const existing = editDraft.existing;
+    run(async () => {
+      const c = collect(f),
+        res = await backend.savePoint(c, existing, new FormData(f).get('comment') || '');
+      close();
+      notify(res.status === 'published' ? 'Точка опубликована' : 'Заявка отправлена на проверку');
+    }, b);
+  } else if (f.id === 'decision-form') {
+    run(async () => {
+      await backend.decision(f.dataset.id, b.value === 'approve', new FormData(f).get('reason') || '');
+      close();
+      notify(b.value === 'approve' ? 'Заявка утверждена' : 'Заявка отклонена');
+    }, b);
+  } else if (f.id === 'invite-form') {
+    const d = new FormData(f);
+    run(async () => {
+      await backend.setInvite(d.get('email'), d.get('role'), grants(d));
+      close();
+      notify('Доступ сохранён');
+    }, b);
+  } else if (f.id === 'delete-form') {
+    const d = new FormData(f);
+    if (d.get('confirm') !== 'УДАЛИТЬ') {
+      notify('Введите УДАЛИТЬ точно');
+      return;
+    }
+    run(async () => {
+      const ids = JSON.parse(d.get('ids'));
+      await backend.removePoints(ids);
+      bulkSelected.clear();
+      close();
+      notify('Точки удалены');
+    }, b);
+  }
+});
+if ('serviceWorker' in navigator)
+  navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('PWA shell:', e.message));
+
+let trail = [],
+  nearQuery = '',
+  listMode = 'list',
+  previewMap,
+  previewTimer,
+  seq = 0;
+function dashboard() {
+  return `<div class="summary"><h1>Карта водителя</h1><button data-nav="points">${state.points.length.toLocaleString('ru')} точек ›</button></div>
+ <div class="section-title">Поиск</div><div class="card pad">${searchBox('home-search', '')}<div id="hits"></div><div class="split"><button class="blue" data-nav="near">⌖ Что рядом?</button><button class="blue" data-nav="points">Все точки ›</button></div></div>
+ <div class="section-title">Слои</div><div class="tiles">${LAYERS.map((l) => `<button class="card" data-layer="${esc(l.name)}" style="--tint:${l.color}"><b>${l.icon}</b><small>${state.points.filter((p) => p.content.category === l.name).length}</small><strong>${esc((l.title || l.name).replace('Загрузка рефрижераторы', 'Загрузка реф.'))}</strong></button>`).join('')}</div>`;
+}
+function searchBox(id, v) {
+  return `<input type="search" id="${id}" value="${esc(v)}" placeholder="Название, текст или координаты">`;
+}
+function homeSearch(v) {
+  const items = filterPoints(state.points, { query: v });
+  $('#hits').innerHTML = !v.trim()
+    ? ''
+    : items.length
+      ? items
+          .slice(0, 5)
+          .map(({ p, d }) => pointRow(p, d))
+          .join('') +
+        '<button class="ghost wide" id="matches">Все результаты · ' +
+        items.length +
+        '</button>'
+      : 'Ничего не найдено';
+  if ($('#matches'))
+    $('#matches').onclick = () => {
+      query = v;
+      facility = listLayer = '';
+      listMode = 'list';
+      nav('points');
+    };
+}
+function tiles(m) {
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  })
+    .addTo(m)
+    .once('tileerror', () => notify('Карта недоступна. Проверьте интернет.'));
+}
+async function catalogMap() {
+  const el = $('#map');
+  try {
+    await loadLeaflet();
+    if (!el.isConnected) return;
+    map = L.map(el, { preferCanvas: true }).setView([52, 18], 6);
+    tiles(map);
+    mapLayer = L.layerGroup().addTo(map);
+    redrawMap(results('points'));
+  } catch (e) {
+    fail(e);
+  }
+}
+function clearPreview() {
+  seq++;
+  clearTimeout(previewTimer);
+  previewMap?.remove();
+  previewMap = null;
+}
+function preview() {
+  clearPreview();
+  const el = $('#preview');
+  if (!el) return;
+  el.hidden = true;
+  const rev = seq;
+  previewTimer = setTimeout(async () => {
+    let p;
+    try {
+      p = parseCoordinates($('#point-form').elements.coords.value);
+    } catch {
+      return;
+    }
+    try {
+      await loadLeaflet();
+      if (rev !== seq || !el.isConnected) return;
+      el.hidden = false;
+      previewMap = L.map(el).setView(p, 16);
+      tiles(previewMap);
+      const dot = L.circleMarker(p, {
+        radius: 9,
+        color: 'white',
+        fillColor: '#e53149',
+        fillOpacity: 1,
+      }).addTo(previewMap);
+      previewMap.on('click', ({ latlng }) => {
+        if (Math.abs(latlng.lng) > 180) return;
+        dot.setLatLng(latlng);
+        $('#point-form').elements.coords.value = formatCoordinates(latlng);
+      });
+    } catch (e) {
+      fail(e);
+    }
+  }, 320);
+}
+let skip = 0,
+  swipe = null;
+function quick(req) {
+  const queue = req.filter((r) => r.status === 'pending').reverse();
+  if (!queue.length) return '';
+  const r = queue[skip % queue.length];
+  return `<section class="card pad quick" data-current="${esc(r.id)}">
+ <div class="request-head"><span class="badge pending">${r.kind === 'new' ? 'Новая точка' : 'Правка'}</span><b>Осталось · ${queue.length}</b></div>
+ <h2>${esc(r.after.name)}</h2><p>${esc(titleOf(r.after.category))} · ${esc(formatCoordinates(r.after))}</p>
+ <small>${esc(r.authorName)} · ${fmtDate(r.createdAt)}</small>
+ <p>${esc(r.comment)}</p><div class="changes">${r.kind === 'new' ? esc(description(r.after)) : requestDiff(r)}</div>
+ <div class="split"><button class="ghost" data-request="${esc(r.id)}">Подробнее</button><button class="ghost" data-fix="${esc(r.id)}">Исправить</button></div>
+ <div class="split"><button class="danger-btn" data-vote="no">✕ Отклонить</button><button class="primary" data-vote="yes">✓ Одобрить</button></div>
+ <button class="blue wide" data-action="skip">← Нет · Пропустить · Да →</button></section>`;
+}
+document.addEventListener('pointerdown', (e) => {
+  const card = e.target.closest('.quick');
+  if (!card || e.target.closest('button') || !e.isPrimary) return;
+  swipe = { card, x: e.clientX, y: e.clientY, id: e.pointerId };
+  card.setPointerCapture(e.pointerId);
+});
+document.addEventListener('pointermove', (e) => {
+  if (!swipe || e.pointerId !== swipe.id) return;
+  const x = e.clientX - swipe.x;
+  swipe.card.style.transform = 'translateX(' + Math.min(70, Math.max(-70, x)) + 'px)';
+  swipe.card.style.outline =
+    Math.abs(x) > 80 ? '3px solid ' + (x > 0 ? 'var(--green)' : 'var(--danger)') : '';
+});
+function release(e) {
+  if (!swipe || e.pointerId !== swipe.id) return;
+  const { x, y, card } = swipe;
+  swipe = null;
+  card.style.cssText = '';
+  const dx = e.clientX - x;
+  if (
+    card.isConnected &&
+    e.type === 'pointerup' &&
+    Math.abs(dx) > 95 &&
+    Math.abs(dx) > 2 * Math.abs(e.clientY - y)
+  )
+    card.querySelector(dx > 0 ? '[data-vote=yes]' : '[data-vote=no]').click();
+}
+document.addEventListener('pointerup', release);
+document.addEventListener('pointercancel', release);
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'queue-search') {
+    const terms = e.target.value.toLowerCase().trim().split(/\s+/);
+    $('#queue-list').innerHTML =
+      state.requests
+        .filter(
+          (r) =>
+            (page !== 'mine' || r.authorEmail === state.user.email) &&
+            terms.every((t) =>
+              [r.authorName, r.after.name, r.after.notes, r.after.category, r.comment]
+                .join(' ')
+                .toLowerCase()
+                .includes(t),
+            ),
+        )
+        .map(requestRow)
+        .join('') || 'Ничего не найдено';
+  }
+});
+function readyToExport() {
+  if (
+    !R().transfer ||
+    !state.points.length ||
+    state.error ||
+    (state.ready && (!state.ready.points || !state.ready.unlocated || !state.ready.layers))
+  ) {
+    notify('Для экспорта дождитесь полной загрузки данных с сервера');
+    return false;
+  }
+  if (state.points.some((p) => !LAYERS.some((l) => l.name === p.content.category))) {
+    notify('Проверьте соответствие слоёв перед экспортом');
+    return false;
+  }
+  return true;
+}
+function backupKey() {
+  return 'mpoint-backup-' + state.user.uid;
+}
+function reminderSettings() {
+  return R().transfer
+    ? `<div class="section-title">Напоминание о копии при входе</div><select id="interval">${[0, 1, 7, 30].map((n) => `<option value="${n}" ${(pref.days ?? 7) === n ? 'selected' : ''}>${n ? 'Интервал в днях · ' + n : 'Выключено'}</option>`).join('')}</select>`
+    : '';
+}
+function reminder() {
+  if (
+    !R().transfer ||
+    pref.days === 0 ||
+    Date.now() - Number(localStorage.getItem(backupKey())) < (pref.days ?? 7) * 86400000
+  )
+    return '';
+  return '<button class="note wide" data-nav="transfer">Создайте резервную копию точек →</button>';
+}
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'interval') {
+    pref.days = +e.target.value;
+    savePref();
+  }
+});
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b || busy) return;
+  const { fix, vote, action } = b.dataset;
+  if (fix && R().moderate) {
+    const r = state.requests.find((r) => r.id === fix && r.status === 'pending');
+    if (r) form('', { content: r.after }, r);
+    return;
+  }
+  if (action === 'skip') {
+    skip++;
+    render();
+    return;
+  }
+  if (vote && R().moderate) {
+    const id = b.closest('.quick').dataset.current;
+    run(async () => {
+      await backend.decision(id, vote === 'yes');
+      notify(vote === 'yes' ? 'Одобрено' : 'Отклонено');
+    }, b);
+    return;
+  }
+  if (!R().transfer || !['csv', 'exportKmz'].includes(action)) return;
+  if (!readyToExport() || !confirm('Скачать закрытые данные?')) return;
+  if (action === 'exportKmz') {
+    download(kmzFile(makeKML(state.points)), 'MPoint.kmz', 'application/vnd.google-earth.kmz');
+    return;
+  }
+  const name = $('#csv-layer').value,
+    points = state.points.filter((p) => p.content.category === name);
+  if (!points.length) {
+    notify('В слое нет точек');
+    return;
+  }
+  const cell = (v) =>
+    '"' +
+    String(v)
+      .replace(/^(\s*[=+@-])/, "'$1")
+      .replaceAll('"', '""') +
+    '"';
+  const csv =
+    '\ufeffid,name,lat,lng,category,notes\r\n' +
+    points
+      .map(({ id, content: c }) =>
+        [cell(id), cell(c.name), c.lat, c.lng, cell(titleOf(name)), cell(description(c))].join(','),
+      )
+      .join('\r\n');
+  download(csv, name + '.csv', 'text/csv;charset=utf-8');
+});
+async function extractKml(buffer) {
+  if (buffer.byteLength > 15000000) throw Error('Размер файла превышает 15 МБ');
+  const view = new DataView(buffer),
+    u16 = (i) => view.getUint16(i, true),
+    u32 = (i) => view.getUint32(i, true);
+  const decode = (b) => new TextDecoder().decode(b);
+  if (u32(0) !== 0x04034b50) return decode(buffer);
+  let end = buffer.byteLength - 22;
+  while (end >= 0 && u32(end) !== 0x06054b50) end--;
+  if (end < 0) throw Error('Неверный архив');
+  let p = u32(end + 16);
+  for (let n = 0; n < u16(end + 10); n++) {
+    if (u32(p) !== 0x02014b50) break;
+    const size = u16(p + 28),
+      name = decode(new Uint8Array(buffer, p + 46, size));
+    if (/\.kml$/i.test(name)) {
+      const off = u32(p + 42),
+        start = off + 30 + u16(off + 26) + u16(off + 28),
+        bytes = new Uint8Array(buffer, start, u32(p + 20));
+      if (u16(p + 10) === 0) return decode(bytes);
+      if (u16(p + 10) !== 8 || !globalThis.DecompressionStream) throw Error('Попробуйте файл KML');
+      const reader = new Blob([bytes])
+        .stream()
+        .pipeThrough(new DecompressionStream('deflate-raw'))
+        .getReader();
+      let total = 0,
+        parts = [];
+      while (true) {
+        let { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > 18000000) {
+          await reader.cancel();
+          throw Error('Слишком большой файл KML');
+        }
+        parts.push(value);
+      }
+      return new Blob(parts).text();
+    }
+    p += 46 + size + u16(p + 30) + u16(p + 32);
+  }
+  throw Error('В архиве нет KML');
+}
+function kmzFile(xml) {
+  const en = new TextEncoder(),
+    buf = en.encode(xml),
+    name = en.encode('doc.kml'),
+    len = buf.length;
+  let crc = -1;
+  for (const b of buf) {
+    crc ^= b;
+    for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  crc = ~crc >>> 0;
+  const word = (n) => [n & 255, (n >>> 8) & 255],
+    dword = (n) => [...word(n), ...word(n >>> 16)];
+  const head = [
+    ...word(20),
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    33,
+    0,
+    ...dword(crc),
+    ...dword(len),
+    ...dword(len),
+    ...word(name.length),
+    0,
+    0,
+  ];
+  const file = new Uint8Array([80, 75, 3, 4, ...head, ...name]);
+  const dir = new Uint8Array([80, 75, 1, 2, 20, 0, ...head, ...Array(14).fill(0), ...name]);
+  const end = new Uint8Array([
+    80,
+    75,
+    5,
+    6,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    1,
+    0,
+    ...dword(dir.length),
+    ...dword(file.length + len),
+    0,
+    0,
+  ]);
+  return new Blob([file, buf, dir, end], { type: 'application/vnd.google-earth.kmz' });
+}
+const titleOf = (k) => LAYERS.find((l) => l.name === k)?.title || k;
+const basic = {
+  add: 'Добавлять точки',
+  edit: 'Предлагать правки',
+  copy: 'Кнопки копирования',
+  share: 'Кнопки отправки',
+};
+const extended = {
+  users: 'Управлять участниками',
+  moderate: 'Проверять и исправлять заявки',
+  stats: 'Открывать статистику',
+  publish: 'Публиковать напрямую',
+  transfer: 'Импорт, экспорт и копии',
+  remove: 'Удалять точки',
+};
+function grantForm(inv) {
+  const role = inv?.role || 'contributor',
+    r = rights({ ...inv, role, permissions: { ...inv?.permissions, until: 0 } });
+  const flags = (list) =>
+    Object.entries(list)
+      .map(
+        ([k, v]) =>
+          `<label class="checkbox-row"><input name="${k}" type="checkbox" ${r[k] ? 'checked' : ''}>${v}</label>`,
+      )
+      .join('');
+  const until = inv?.permissions?.until || 0;
+  return (
+    `<div class="section-title">Заморозка доступа</div><select name="until">${until > Date.now() ? `<option value="${until}">До ${esc(fmtDate(new Date(until).toISOString()))}</option>` : ''}<option value="0">Без заморозки</option>${[1, 7, 30].map((n) => `<option value="${Date.now() + n * 86400000}">На ${n} дн.</option>`).join('')}</select>` +
+    (R().owner
+      ? `<div class="section-title">Права участника</div>${flags(basic)}<div id="perms" ${role === 'admin' ? '' : 'hidden'}>${flags(extended)}</div>`
+      : '')
+  );
+}
+function resetGrants(role) {
+  if (!R().owner) return;
+  $('#perms').hidden = role !== 'admin';
+  const r = rights({ role });
+  for (const k of Object.keys({ ...basic, ...extended })) $('#invite-form').elements[k].checked = r[k];
+}
+function grants(d) {
+  const p = { until: Number(d.get('until')) };
+  if (R().owner)
+    for (const k of Object.keys({ ...basic, ...(d.get('role') === 'admin' ? extended : {}) }))
+      p[k] = d.has(k);
+  return p;
+}
+function editLayers() {
+  if (state.ready && (!state.ready.layers || !state.ready.requests || !state.ready.points)) {
+    notify('Нет полного доступа к слоям и точкам. Проверьте подключение и правила.');
+    return;
+  }
+  const rev = state.layerRev;
+  let rows = LAYERS.map((l) => ({ key: l.name, title: l.title || l.name }));
+  function draw() {
+    modal(
+      'Слои',
+      `<p>Занято ${rows.length} из 10. Удалить можно только пустой слой без заявок на проверке.</p><div id="layers">${rows.map((r, i) => `<div class="inline"><input aria-label="Название слоя" maxlength="60" style="flex:1;min-width:0" value="${esc(r.title)}"><button class="ghost" data-up="${i}">↑</button><button class="ghost danger" data-drop="${i}">×</button></div>`).join('')}<button class="ghost wide" data-create="" ${rows.length >= 10 ? 'disabled' : ''}>＋ Добавить слой</button><button class="primary wide" data-save="">Сохранить</button></div>`,
+    );
+    $('#layers').onclick = (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      document.querySelectorAll('#layers input').forEach((el, i) => (rows[i].title = el.value.trim()));
+      const { up, drop, create, save } = b.dataset;
+      if (up !== undefined && +up > 0) rows.splice(up - 1, 0, ...rows.splice(+up, 1));
+      if (drop !== undefined) {
+        const key = rows[drop].key;
+        if (
+          rows.length === 1 ||
+          state.points.some((p) => p.content.category === key) ||
+          state.requests.some((r) => r.status === 'pending' && r.after.category === key)
+        ) {
+          notify('Оставьте хотя бы один слой. Перенесите точки и проверьте заявки.');
+          return;
+        }
+        rows.splice(+drop, 1);
+      }
+      if (create !== undefined && rows.length < 10)
+        rows.push({ key: 'custom_' + crypto.randomUUID(), title: '' });
+      if (save !== undefined) {
+        if (
+          rows.some((r) => !r.title) ||
+          new Set(rows.map((r) => r.title.toLowerCase())).size !== rows.length
+        ) {
+          notify('Укажите разные непустые названия');
+          return;
+        }
+        run(async () => {
+          await backend.saveLayers(rows, rev);
+          close();
+          notify('Слои сохранены');
+        }, b);
+        return;
+      }
+      draw();
+    };
+  }
+  draw();
+}
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-action=layers]') && R().owner) editLayers();
+});
+
 start();

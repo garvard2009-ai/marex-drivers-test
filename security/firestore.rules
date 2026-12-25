@@ -1,0 +1,116 @@
+rules_version = '2';
+// Emulator candidate for V2 only. Preserve existing non-V2 rules on integration.
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signed() {
+   return request.auth != null && request.auth.token.email_verified == true
+     && request.auth.token.firebase.sign_in_provider == 'google.com';
+  }
+  function email(){return request.auth.token.email.lower();}
+  function owner(){
+   return signed() && get(/databases/$(database)/documents/marexV2System/owner).data.uid == request.auth.uid;
+  }
+  function member(){return get(/databases/$(database)/documents/marexV2Invites/$(email())).data;}
+  function active(){
+   return owner() || (signed() && member().role in ['admin','contributor','viewer']
+    && member().permissions.get('until',0) <= request.time.toMillis());
+  }
+  function admin(){return active() && (owner() || member().role == 'admin');}
+  function can(flag){return admin() && (owner() || member().permissions.get(flag,false)==true);}
+  function propose(flag){return owner() || (active() && member().permissions.get(flag,member().role!='viewer')==true);}
+  function actor(d){return d.actorUid==request.auth.uid && d.actorEmail==email() && d.createdAt==request.time;}
+  function content(c){
+   return c.name is string && c.name.size()>0 && c.name.size()<=160
+    && c.lat is number && c.lng is number && c.lat>=-90 && c.lat<=90 && c.lng>=-180 && c.lng<=180
+    && c.notes is string && c.notes.size()<=200000 && c.category is string && c.facilityStatus is map
+    && (exists(/databases/$(database)/documents/marexV2System/layers)
+     ? c.category in get(/databases/$(database)/documents/marexV2System/layers).data.keys
+     : c.category in ['Парковки','Парковки Jenty','Выгрузка','Загрузка рефрижераторы','Загрузка тент','Таможня','Покупки','Промзоны','E100']);
+  }
+  match /marexV2System/owner {allow get: if owner();}
+  match /marexV2System/layers {
+   allow get: if active();
+   allow create,update: if owner() && request.resource.data.entries is list
+    && request.resource.data.entries.size()>0 && request.resource.data.entries.size()<=10
+    && request.resource.data.keys.size()==request.resource.data.entries.size();
+  }
+  match /marexV2Invites/{id} {
+   function normal(role){return role in ['contributor','viewer','blocked'];}
+   function valid(){
+    let d=request.resource.data;
+    return d.email==id && d.updatedBy==request.auth.uid && d.updatedAt==request.time
+     && d.permissions is map && (normal(d.role)||d.role=='admin');
+   }
+   function activate(){
+    let d=request.resource.data;
+    return signed() && email()==id && active() && d.uid==request.auth.uid && d.lastSeen==request.time
+     && d.diff(resource.data).affectedKeys().hasOnly(['uid','name','lastSeen']);
+   }
+   allow get: if (signed() && id==email()) || admin();
+   allow list: if admin();
+   allow create: if valid() && (owner() || (can('users') && normal(request.resource.data.role)
+    && request.resource.data.permissions.keys().hasOnly(['users','moderate','transfer','until'])));
+   allow update: if activate() || (valid() && (owner() || (can('users') && normal(resource.data.role)
+    && normal(request.resource.data.role) && request.resource.data.permissions.diff(resource.data.permissions).affectedKeys().hasOnly(['until']))));
+   allow delete: if owner() || (can('users') && normal(resource.data.role));
+  }
+  function pointPath(id){return /databases/$(database)/documents/marexV2Points/$(id);}
+  function event(id){return getAfter(/databases/$(database)/documents/marexV2History/$(id)).data;}
+  function proposal(id){return getAfter(/databases/$(database)/documents/marexV2Requests/$(id)).data;}
+  match /marexV2Requests/{id} {
+   function submit(d){
+    return d.authorEmail==email() && d.authorUid==request.auth.uid && d.createdAt==request.time
+     && d.status=='pending' && d.decision==null && d.pointId.matches('[a-zA-Z0-9_-]+')
+     && content(d.after) && ((d.kind=='new' && propose('add') && d.baseVersion==0 && d.before==null && !exists(pointPath(d.pointId)))
+       || (d.kind=='edit' && propose('edit') && get(pointPath(d.pointId)).data.version==d.baseVersion && get(pointPath(d.pointId)).data.content==d.before));
+   }
+   function decide(d){
+    let h=event(d.decision.eventId);
+    return resource.data.status=='pending' && d.diff(resource.data).affectedKeys().hasOnly(['status','decision'])
+      && actor(d.decision) && actor(h) && h.requestId==id && h.pointId==d.pointId
+      && ((d.status=='rejected' && h.kind=='reject') || (d.status=='approved' && h.kind=='approve'
+       && getAfter(pointPath(d.pointId)).data.lastEventId==d.decision.eventId
+       && getAfter(pointPath(d.pointId)).data.version==d.baseVersion+1
+       && h.after==d.decision.get('published',d.after)));
+   }
+   allow read: if admin() || (active() && resource.data.authorEmail==email());
+   allow create: if active() && submit(request.resource.data);
+   allow update: if can('moderate') && decide(request.resource.data);
+  }
+  match /marexV2Points/{id} {
+   function writePoint(p,initial){
+    let h=event(p.lastEventId);
+    return actor(h) && h.pointId==id && h.after==p.content && content(p.content)
+     && p.updatedAt==request.time && p.updatedByUid==request.auth.uid
+     && (initial ? p.version==1 && h.before==null : p.version==resource.data.version+1 && h.before==resource.data.content
+       && p.diff(resource.data).affectedKeys().hasOnly(['content','version','updatedAt','updatedByName','updatedByUid','lastEventId']))
+     && ((h.kind==(initial?'create':'edit') && can('publish') && (!initial|| (p.authorUid==request.auth.uid && p.authorEmail==email() && p.imported==false)))
+      || (initial && h.kind=='import' && can('transfer') && p.imported==true)
+      || (h.kind=='approve' && can('moderate') && proposal(h.requestId).decision.eventId==p.lastEventId
+       && proposal(h.requestId).status=='approved' && (!initial || (p.authorUid==proposal(h.requestId).authorUid && p.authorEmail==proposal(h.requestId).authorEmail && p.imported==false))));
+   }
+   allow read: if active();
+   allow create: if signed() && writePoint(request.resource.data,true);
+   allow update: if signed() && writePoint(request.resource.data,false);
+   allow delete: if can('remove') && getAfter(/databases/$(database)/documents/marexV2Deletions/$(id)).data.createdAt==request.time;
+  }
+  match /marexV2History/{id} {
+   function linked(h){
+    return (h.kind=='delete' && can('remove') && getAfter(/databases/$(database)/documents/marexV2Deletions/$(h.pointId)).data.eventId==id)
+     || (h.kind in ['approve','reject'] && can('moderate') && proposal(h.requestId).decision.eventId==id && h.public==(h.kind=='approve'))
+     || (h.kind in ['create','edit','import'] && getAfter(pointPath(h.pointId)).data.lastEventId==id);
+   }
+   allow read: if admin() || (active() && resource.data.public==true);
+   allow create: if signed() && actor(request.resource.data) && linked(request.resource.data);
+  }
+  match /marexV2Deletions/{id} {
+   allow create,update: if can('remove') && request.resource.data.actorUid==request.auth.uid
+    && request.resource.data.createdAt==request.time && !existsAfter(pointPath(id))
+    && event(request.resource.data.eventId).kind=='delete' && event(request.resource.data.eventId).pointId==id;
+  }
+  match /marexV2Unlocated/{id} {
+   allow read: if can('transfer');
+   allow create: if can('transfer') && request.resource.data.importedBy==request.auth.uid && request.resource.data.createdAt==request.time;
+  }
+ }
+}
