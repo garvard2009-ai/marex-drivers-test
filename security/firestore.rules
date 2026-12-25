@@ -1,0 +1,134 @@
+rules_version = '2';
+// Emulator fixture. For deployment preserve the existing owner() and legacy rules.
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function owner(){return v2_google() && v2_em()=='o@example.invalid';}
+  function v2_isOwnerEmail(k){return k=='o@example.invalid';}
+  // MPoint V2
+  function v2_google(){return request.auth != null && request.auth.token.email is string && request.auth.token.email_verified == true && request.auth.token.firebase.sign_in_provider == 'google.com';}
+  function v2_em(){return request.auth.token.email.lower();}
+  function v2_nm(){return request.auth.token.get('name','Пользователь');}
+  function v2_invPath(){return /databases/$(database)/documents/marexV2Invites/$(v2_em());}
+  function v2_invited(){return v2_google() && exists(v2_invPath()) && get(v2_invPath()).data.permissions.get('until',0)<=request.time.toMillis();}
+  function v2_role(){return v2_invited()?get(v2_invPath()).data.role:'blocked';}
+  function v2_active(){return owner() || v2_role() in ['admin','contributor','viewer'];}
+  function v2_manager(){return owner() || v2_role()=='admin';}
+  function v2_perm(k){return owner() || (v2_role()=='admin' && get(v2_invPath()).data.permissions.get(k,false)==true);}
+  function v2_submit(k){let role=v2_role();return role in ['admin','contributor','viewer'] && get(v2_invPath()).data.permissions.get(k,role!='viewer')==true;}
+  function v2_exact(m,ks){return m is map && m.keys().hasOnly(ks) && m.keys().hasAll(ks);}
+  function v2_tri(v){return v in ['yes','no','unknown'];}
+  function v2_layers(){return /databases/$(database)/documents/marexV2System/layers;}
+  function v2_layer(c){return exists(v2_layers()) ? c in get(v2_layers()).data.keys : c in ['Парковки','Парковки Jenty','Выгрузка','Загрузка рефрижераторы','Загрузка тент','Таможня','Покупки','Промзоны','E100'];}
+  function v2_park(c){return c in ['Парковки','Парковки Jenty'];}
+  function v2_loading(c){return c in ['Выгрузка','Загрузка рефрижераторы','Загрузка тент'];}
+  function v2_hours(c){return v2_loading(c)||c=='Таможня';}
+  function v2_tf(v){return v is string && (v == '' || v.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'));}
+  function v2_key(v){return v is string && v.matches('^[A-Za-z0-9_-]{1,200}$');}
+  function v2_facilities(f,c){return v2_exact(f,['Туалет','Душ','Вода','Стирка','Wi-Fi']) && v2_tri(f['Туалет']) && v2_tri(f['Душ']) && v2_tri(f['Вода']) && v2_tri(f['Стирка']) && v2_tri(f['Wi-Fi']) &&
+    (v2_park(c) || (f['Вода']=='unknown' && f['Стирка']=='unknown' && f['Wi-Fi']=='unknown')) &&
+    ((v2_park(c)||v2_hours(c)) || (f['Туалет']=='unknown' && f['Душ']=='unknown'));}
+  function v2_content(c){return v2_exact(c,['name','category','lat','lng','notes','facilityStatus','parkingFeeMode','parkingAmount','parkingCurrency','opens','closes','referenceRequired']) &&
+    c.name is string && c.name.size()>0 && c.name.size()<=160 && v2_layer(c.category) && c.lat is number && c.lat>=-90 && c.lat<=90 && c.lng is number && c.lng>=-180 && c.lng<=180 &&
+    c.notes is string && c.notes.size()<=200000 && v2_facilities(c.facilityStatus,c.category) && c.parkingFeeMode in ['Неизвестно','Бесплатно','Платно'] &&
+    c.parkingAmount is string && (c.parkingAmount=='' || c.parkingAmount.matches('^[0-9]{1,8}([.][0-9]{1,2})?$')) && (c.parkingFeeMode=='Платно'||c.parkingAmount=='') &&
+    (v2_park(c.category)||c.parkingFeeMode=='Неизвестно') && c.parkingCurrency in ['EUR','PLN','BYN','CZK','HUF','RON','BGN','UAH','GBP','CHF','DKK','SEK','NOK','USD'] &&
+    v2_tf(c.opens) && v2_tf(c.closes) && (v2_hours(c.category)||(c.opens==''&&c.closes=='')) && v2_tri(c.referenceRequired) && (v2_loading(c.category)||c.referenceRequired=='unknown');}
+  function v2_src(s){return v2_exact(s,['id','layer','originalText','meta','legacy']) && s.id is string && s.id.size()<=200 && s.layer is string && s.layer.size()<=400 && s.originalText is string && s.originalText.size()<=200000 && s.meta is map && s.legacy is map;}
+  function v2_emptySrc(s){return v2_src(s)&&s.id==''&&s.layer==''&&s.originalText==''&&s.meta.size()==0&&s.legacy.size()==0;}
+  function v2_eventPath(e){return /databases/$(database)/documents/marexV2History/$(e);}
+  function v2_pointPath(p){return /databases/$(database)/documents/marexV2Points/$(p);}
+  function v2_reqPath(r){return /databases/$(database)/documents/marexV2Requests/$(r);}
+  function v2_delPath(p){return /databases/$(database)/documents/marexV2Deletions/$(p);}
+  function v2_actor(d){return d.actorUid==request.auth.uid && d.actorEmail==v2_em() && d.actorName==v2_nm() && d.createdAt==request.time;}
+  function v2_newAuthor(d){return d.authorUid==request.auth.uid && d.authorEmail==v2_em() && d.authorName==v2_nm() && d.createdAt==request.time;}
+  function v2_point(d){return v2_exact(d,['content','version','authorUid','authorEmail','authorName','createdAt','updatedByUid','updatedByName','updatedAt','source','imported','lastEventId']) &&
+    d.content is map&&d.version is int&&d.version>=1&&d.authorUid is string&&d.authorEmail is string&&d.authorName is string&&d.createdAt is timestamp &&
+    d.updatedByUid==request.auth.uid&&d.updatedByName==v2_nm()&&d.updatedAt==request.time&&v2_src(d.source)&&d.imported is bool&&v2_key(d.lastEventId);}
+  function v2_freshEvent(d,p,kind,before){let h=getAfter(v2_eventPath(d.lastEventId)).data;return !exists(v2_eventPath(d.lastEventId)) && h.kind==kind&&h.pointId==p&&h.before==before&&h.after==d.content&&h.public==true;}
+  function v2_sameAuthor(d,o){return d.authorUid==o.authorUid&&d.authorEmail==o.authorEmail&&d.authorName==o.authorName&&d.createdAt==o.createdAt;}
+  function v2_samePointMetadata(d,o){return v2_sameAuthor(d,o)&&d.imported==o.imported&&d.source==o.source&&d.version==o.version+1;}
+  function v2_validApproval(d,p,before,create){
+    let h=getAfter(v2_eventPath(d.lastEventId)).data;
+    let r=getAfter(v2_reqPath(h.requestId)).data;
+    return h.kind=='approve' && r.status=='approved' && r.decision.eventId==d.lastEventId && r.pointId==p && r.before==before &&
+      (create?r.kind=='new'&&r.baseVersion==0&&v2_sameAuthor(d,r)&&d.version==1&&!d.imported&&v2_emptySrc(d.source):
+      r.kind=='edit'&&r.baseVersion==resource.data.version) &&
+      v2_freshEvent(d,p,'approve',before);
+  }
+  match /marexV2System/owner {allow get: if owner();}
+  match /marexV2System/layers {
+    allow get: if v2_active();
+    allow create,update: if owner() && request.resource.data.entries is list && request.resource.data.keys is list
+      && request.resource.data.entries.size()>0 && request.resource.data.entries.size()<=10
+      && request.resource.data.keys.toSet().size()==request.resource.data.entries.size()
+      && request.resource.data.keys.size()==request.resource.data.entries.size()
+      && request.resource.data.revision==(resource==null?1:resource.data.revision+1);
+  }
+  function v2_perms(p){return p is map && p.keys().hasOnly(['users','moderate','transfer','until','add','edit','copy','share','stats','publish','remove'])&&p.users is bool&&p.moderate is bool&&p.transfer is bool&&p.get('until',0) is int&&p.get('add',false) is bool&&p.get('edit',false) is bool&&p.get('copy',false) is bool&&p.get('share',false) is bool&&p.get('stats',false) is bool&&p.get('publish',false) is bool&&p.get('remove',false) is bool;}
+  function v2_inv(d,k){return v2_exact(d,['email','role','permissions','uid','name','lastSeen','updatedAt','updatedBy'])&&d.email==k&&k.size()<=254&&k.matches('^[^ /@]+@[^ /@]+[.][^ /@]+$')&&!v2_isOwnerEmail(k)&&d.role in ['admin','contributor','viewer','blocked']&&v2_perms(d.permissions)&&
+    (d.role=='admin'||(!d.permissions.users&&!d.permissions.moderate&&!d.permissions.transfer))&&d.uid is string&&d.name is string&&(d.lastSeen==null||d.lastSeen is timestamp)&&d.updatedAt==request.time&&d.updatedBy==request.auth.uid;}
+  match /marexV2Invites/{email}{
+    allow get:if v2_google()&&(v2_em()==email||v2_manager());
+    allow list:if v2_manager();
+    allow create:if v2_perm('users')&&v2_inv(request.resource.data,email)&&(owner()||(request.resource.data.role!='admin'&&request.resource.data.permissions.keys().hasOnly(['users','moderate','transfer','until'])))&&request.resource.data.uid==''&&request.resource.data.name==''&&request.resource.data.lastSeen==null;
+    allow update:if (v2_perm('users')&&v2_inv(request.resource.data,email)&&(owner()||(resource.data.role!='admin'&&request.resource.data.role!='admin'&&request.resource.data.permissions.diff(resource.data.permissions).affectedKeys().hasOnly(['until'])))&&request.resource.data.uid==resource.data.uid&&request.resource.data.name==resource.data.name&&request.resource.data.lastSeen==resource.data.lastSeen) ||
+      (v2_active()&&v2_em()==email&&request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid','name','lastSeen'])&&request.resource.data.uid==request.auth.uid&&request.resource.data.name==v2_nm()&&request.resource.data.lastSeen==request.time);
+    allow delete:if v2_perm('users')&&(owner()||resource.data.role!='admin');
+  }
+  match /marexV2Points/{pointId}{
+    allow get,list:if v2_active();
+    allow create:if v2_key(pointId)&&v2_point(request.resource.data)&&request.resource.data.version==1&&(
+      (getAfter(v2_eventPath(request.resource.data.lastEventId)).data.kind=='create'&&!request.resource.data.imported&&v2_perm('publish')&&v2_content(request.resource.data.content)&&v2_newAuthor(request.resource.data)&&v2_emptySrc(request.resource.data.source)&&v2_freshEvent(request.resource.data,pointId,'create',null))||
+      (request.resource.data.imported&&v2_perm('transfer')&&v2_content(request.resource.data.content)&&v2_newAuthor(request.resource.data)&&v2_freshEvent(request.resource.data,pointId,'import',null))||
+      (v2_perm('moderate')&&v2_validApproval(request.resource.data,pointId,null,true)));
+    allow update:if v2_point(request.resource.data)&&v2_samePointMetadata(request.resource.data,resource.data)&&(
+      (getAfter(v2_eventPath(request.resource.data.lastEventId)).data.kind=='edit'&&v2_perm('publish')&&v2_content(request.resource.data.content)&&v2_freshEvent(request.resource.data,pointId,'edit',resource.data.content))|| (v2_perm('moderate')&&v2_validApproval(request.resource.data,pointId,resource.data.content,false)));
+    allow delete:if v2_perm('remove')&&existsAfter(v2_delPath(pointId))&&getAfter(v2_delPath(pointId)).data.version==resource.data.version&&getAfter(v2_delPath(pointId)).data.createdAt==request.time&&
+      getAfter(v2_delPath(pointId)).data.actorUid==request.auth.uid&&getAfter(v2_eventPath(getAfter(v2_delPath(pointId)).data.eventId)).data.kind=='delete';
+  }
+  function v2_newReq(r){return v2_exact(r,['kind','pointId','before','after','baseVersion','authorUid','authorEmail','authorName','comment','createdAt','status','decision'])&&
+    v2_key(r.pointId)&&v2_content(r.after)&&r.comment is string&&r.comment.size()<=4000&&v2_newAuthor(r)&&r.status=='pending'&&r.decision==null&&(
+    (r.kind=='new'&&r.before==null&&r.baseVersion==0&&!exists(v2_pointPath(r.pointId)))||
+    (r.kind=='edit'&&exists(v2_pointPath(r.pointId))&&r.baseVersion==get(v2_pointPath(r.pointId)).data.version&&r.before==get(v2_pointPath(r.pointId)).data.content&&r.after!=r.before));}
+  function v2_decided(d,o,rid){
+    let ev=getAfter(v2_eventPath(d.decision.eventId)).data;
+    return d.diff(o).affectedKeys().hasOnly(['status','decision'])&&o.status=='pending'&&d.status in ['approved','rejected']&&
+      d.decision.keys().hasOnly(['actorUid','actorEmail','actorName','reason','createdAt','eventId','published'])&&v2_actor(d.decision)&&v2_key(d.decision.eventId)&&!exists(v2_eventPath(d.decision.eventId))&&
+      d.decision.reason is string&&d.decision.reason.size()<=4000&&ev.requestId==rid&&ev.pointId==d.pointId&&ev.before==d.before&&ev.authorEmail==d.authorEmail&&ev.reason==d.decision.reason&&(
+        (d.status=='rejected'&&ev.kind=='reject'&&!ev.public&&ev.after==d.after&&!('published' in d.decision))||
+        (d.status=='approved'&&ev.kind=='approve'&&ev.public&&getAfter(v2_pointPath(d.pointId)).data.lastEventId==d.decision.eventId&&ev.after==d.decision.get('published',d.after)&&v2_content(ev.after)));}
+  match /marexV2Requests/{rid}{
+    allow get,list:if v2_active()&&(v2_manager()||resource.data.authorEmail==v2_em());
+    allow create:if v2_submit(request.resource.data.kind=='new'?'add':'edit')&&v2_key(rid)&&v2_newReq(request.resource.data);
+    allow update:if v2_perm('moderate')&&v2_decided(request.resource.data,resource.data,rid);
+    allow delete:if false;
+  }
+  function v2_historyDecision(d,e){let old=get(v2_reqPath(d.requestId)).data;let r=getAfter(v2_reqPath(d.requestId)).data;return old.status=='pending'&&r.decision.eventId==e&&r.status==(d.kind=='approve'?'approved':'rejected')&&r.authorEmail==d.authorEmail&&r.pointId==d.pointId&&r.before==d.before&&d.public==(d.kind=='approve');}
+  function v2_history(d,e){
+    return v2_exact(d,['kind','pointId','requestId','public','authorEmail','before','after','reason','createdAt','actorUid','actorEmail','actorName'])&&
+      v2_key(d.pointId)&&v2_actor(d)&&d.authorEmail is string&&d.reason is string&&d.reason.size()<=4000&&d.public is bool&&
+      (d.before==null||d.before is map)&&(d.after==null||d.after is map)&&(
+      ((d.kind=='create'&&v2_perm('publish')||d.kind=='import'&&v2_perm('transfer'))&&d.requestId==''&&d.public&&d.before==null&&!exists(v2_pointPath(d.pointId))&&
+        getAfter(v2_pointPath(d.pointId)).data.lastEventId==e&&getAfter(v2_pointPath(d.pointId)).data.content==d.after&&d.authorEmail==v2_em())||
+      (d.kind=='edit'&&v2_perm('publish')&&d.public&&d.requestId==''&&get(v2_pointPath(d.pointId)).data.content==d.before&&getAfter(v2_pointPath(d.pointId)).data.content==d.after&&getAfter(v2_pointPath(d.pointId)).data.lastEventId==e&&d.authorEmail==v2_em())||
+      (d.kind=='delete'&&v2_perm('remove')&&d.public&&d.requestId==''&&d.after==null&&get(v2_pointPath(d.pointId)).data.content==d.before&&!existsAfter(v2_pointPath(d.pointId))&&getAfter(v2_delPath(d.pointId)).data.eventId==e&&d.authorEmail==v2_em())||
+      (d.kind in ['approve','reject']&&v2_perm('moderate')&&v2_key(d.requestId)&&v2_historyDecision(d,e)));}
+  match /marexV2History/{eventId}{
+    allow get,list:if v2_active()&&(v2_manager()||resource.data.public==true||resource.data.authorEmail==v2_em());
+    allow create:if v2_key(eventId)&&v2_history(request.resource.data,eventId);
+    allow update,delete:if false;
+  }
+  match /marexV2Deletions/{pointId}{
+    allow get,list:if owner();
+    allow create,update:if v2_perm('remove')&&v2_exact(request.resource.data,['eventId','version','actorUid','createdAt'])&&v2_key(request.resource.data.eventId)&&request.resource.data.actorUid==request.auth.uid&&request.resource.data.createdAt==request.time&&
+      exists(v2_pointPath(pointId))&&request.resource.data.version==get(v2_pointPath(pointId)).data.version&&!existsAfter(v2_pointPath(pointId))&&
+      !exists(v2_eventPath(request.resource.data.eventId))&&getAfter(v2_eventPath(request.resource.data.eventId)).data.kind=='delete';
+    allow delete:if false;
+  }
+  match /marexV2Unlocated/{uid}{
+    allow get,list:if v2_perm('transfer');
+    allow create:if v2_perm('transfer')&&v2_key(uid)&&v2_exact(request.resource.data,['raw','importedBy','createdAt'])&&request.resource.data.raw is map&&request.resource.data.importedBy==request.auth.uid&&request.resource.data.createdAt==request.time;
+    allow update,delete:if false;
+  }
+ }
+}

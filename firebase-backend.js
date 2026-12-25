@@ -1,42 +1,572 @@
-import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js';
-import {getAuth,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut,onAuthStateChanged,setPersistence,browserLocalPersistence,browserSessionPersistence,inMemoryPersistence} from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-auth.js';
-import {getFirestore,collection,doc,getDocFromServer,onSnapshot,setDoc,deleteDoc,query,where,serverTimestamp,runTransaction,writeBatch} from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js';
-import {firebaseConfig} from './firebase-config.js';
-import {normalizeContent,normalizeSource,emptyPerm,rights,emailKey,validEmail,validId,id,contentEquals} from './core.js';
-let auth,db,current=null,member=null,callback=null,state={},listeners=[],accessUnsub=null,revision=0,claims=null;
-const expectedProject='marex-drivers-test';
+import { applyLayers } from './core.js';
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signOut,
+  onAuthStateChanged,
+  setPersistence,
+  browserLocalPersistence,
+  browserSessionPersistence,
+  inMemoryPersistence,
+} from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-auth.js';
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDocFromServer,
+  onSnapshot,
+  setDoc,
+  deleteDoc,
+  query,
+  where,
+  serverTimestamp,
+  runTransaction,
+  writeBatch,
+} from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js';
+import { firebaseConfig } from './firebase-config.js';
+import {
+  normalizeContent,
+  normalizeSource,
+  emptyPerm,
+  rights,
+  emailKey,
+  validEmail,
+  validId,
+  id,
+  contentEquals,
+} from './core.js';
+let auth,
+  db,
+  current = null,
+  member = null,
+  callback = null,
+  state = {},
+  listeners = [],
+  accessUnsub = null,
+  revision = 0,
+  claims = null;
+const expectedProject = 'marex-drivers-test';
 // V1 collections are never read/written by this adapter. A shared Firebase project but a separate schema and namespace.
-export const V2_COLLECTIONS=Object.freeze({system:'marexV2System',points:'marexV2Points',requests:'marexV2Requests',history:'marexV2History',invites:'marexV2Invites',deletions:'marexV2Deletions',unlocated:'marexV2Unlocated'});
-const coll=k=>collection(db,V2_COLLECTIONS[k]);
-export const isDemo=false;
-const valid=()=>{if(!firebaseConfig.projectId||!firebaseConfig.apiKey||!firebaseConfig.authDomain)throw Error('Новая отдельная база пока не подключена. Доступен только синтетический деморежим.');if(firebaseConfig.projectId!==expectedProject)throw Error('Некорректный Firebase-проект. Ожидается существующий тестовый проект Marex.')};
-const iso=v=>v?.toDate?.().toISOString()??v??'';
-const mapPoint=s=>{const d=s.data();return {...d,id:s.id,createdAt:iso(d.createdAt),updatedAt:iso(d.updatedAt)}};
-const mapRequest=s=>{const d=s.data();return {...d,id:s.id,createdAt:iso(d.createdAt),decision:d.decision?{...d.decision,createdAt:iso(d.decision.createdAt)}:null}};
-const mapHistory=s=>{const d=s.data();return {...d,id:s.id,createdAt:iso(d.createdAt)}};
-const mapInvite=s=>{const d=s.data();return {...d,email:s.id,updatedAt:iso(d.updatedAt),lastSeen:iso(d.lastSeen)}};
-const blank=()=>({user:current?{uid:current.uid,email:emailKey(current.email),name:claims?.name||current.displayName||'Пользователь'}:null,member,points:[],requests:[],history:[],invites:[],unlocated:[],loading:!!current,error:''});
-const emit=()=>callback?.({...state,user:current?{uid:current.uid,email:emailKey(current.email),name:claims?.name||current.displayName||'Пользователь'}:null,member});
-function clear(){listeners.forEach(f=>f());listeners=[];state=blank()}
-function subscribe(key,q,mapper,rev){listeners.push(onSnapshot(q,{includeMetadataChanges:true},snap=>{if(rev!==revision)return;if(snap.metadata.fromCache){state[key]=[];state.loading=true;emit();return}state[key]=snap.docs.map(mapper);state.loading=false;emit()},e=>{if(rev!==revision)return;state[key]=[];state.error=e.code==='permission-denied'?'Доступ изменился. Войдите заново.':e.message;emit()}))}
-function setMember(m,rev){if(rev!==revision)return;clear();member=m;state=blank();state.loading=false;emit();const r=rights(member);if(!r.active)return;subscribe('points',coll('points'),mapPoint,rev);subscribe('requests',r.manager?coll('requests'):query(coll('requests'),where('authorEmail','==',emailKey(current.email))),mapRequest,rev);subscribe('history',r.manager?coll('history'):query(coll('history'),where('public','==',true)),mapHistory,rev);if(r.manager)subscribe('invites',coll('invites'),mapInvite,rev);if(r.transfer)subscribe('unlocated',coll('unlocated'),s=>s.data().raw,rev)}
-export async function connect(onState){callback=onState;valid();const app=initializeApp(firebaseConfig,'marex-v2-isolated');auth=getAuth(app);db=getFirestore(app);try{await setPersistence(auth,browserLocalPersistence)}catch{try{await setPersistence(auth,browserSessionPersistence)}catch{await setPersistence(auth,inMemoryPersistence)}}try{await getRedirectResult(auth)}catch(e){if(e.code!=='auth/no-auth-event')state.error=e.message}
- onAuthStateChanged(auth,async user=>{const rev=++revision;accessUnsub?.();accessUnsub=null;clear();current=user;claims=null;member=null;state=blank();emit();if(!user)return;try{claims=(await user.getIdTokenResult()).claims;if(rev!==revision)return;if(claims.email_verified!==true||claims.firebase?.sign_in_provider!=='google.com'||!user.email){setMember({role:'blocked'},rev);return}try{await getDocFromServer(doc(db,V2_COLLECTIONS.system,'owner'));setMember({role:'owner',permissions:{users:true,moderate:true,transfer:true}},rev);return}catch(e){if(e.code!=='permission-denied')throw e}const ref=doc(db,V2_COLLECTIONS.invites,emailKey(user.email));accessUnsub=onSnapshot(ref,{includeMetadataChanges:true},async snap=>{if(rev!==revision)return;if(snap.metadata.fromCache){setMember(null,rev);return}const m=snap.exists()?snap.data():{role:'blocked'};const prior=member;const changed=prior?.role!==m.role||JSON.stringify(prior?.permissions)!==JSON.stringify(m.permissions);if(changed)setMember(m,rev);if(rights(m).active&&(!m.uid||m.uid!==user.uid)){try{await setDoc(ref,{uid:user.uid,name:claims.name||'Пользователь',lastSeen:serverTimestamp()},{merge:true})}catch(e){console.warn('Invite activation:',e.code)}}},e=>{setMember({role:'blocked'},rev);state.error=e.message;emit()})}catch(e){setMember({role:'blocked'},rev);state.error=e.message;emit()}})
+export const V2_COLLECTIONS = Object.freeze({
+  system: 'marexV2System',
+  points: 'marexV2Points',
+  requests: 'marexV2Requests',
+  history: 'marexV2History',
+  invites: 'marexV2Invites',
+  deletions: 'marexV2Deletions',
+  unlocated: 'marexV2Unlocated',
+});
+const coll = (k) => collection(db, V2_COLLECTIONS[k]);
+export const isDemo = false;
+const valid = () => {
+  if (!firebaseConfig.projectId || !firebaseConfig.apiKey || !firebaseConfig.authDomain)
+    throw Error('Нет подключения к Firebase.');
+  if (firebaseConfig.projectId !== expectedProject)
+    throw Error('Некорректный Firebase-проект. Ожидается существующий тестовый проект Marex.');
+};
+const iso = (v) => v?.toDate?.().toISOString() ?? v ?? '';
+const mapPoint = (s) => {
+  const d = s.data();
+  return { ...d, id: s.id, createdAt: iso(d.createdAt), updatedAt: iso(d.updatedAt) };
+};
+const mapRequest = (s) => {
+  const d = s.data();
+  return {
+    ...d,
+    id: s.id,
+    createdAt: iso(d.createdAt),
+    decision: d.decision ? { ...d.decision, createdAt: iso(d.decision.createdAt) } : null,
+  };
+};
+const mapHistory = (s) => {
+  const d = s.data();
+  return { ...d, id: s.id, createdAt: iso(d.createdAt) };
+};
+const mapInvite = (s) => {
+  const d = s.data();
+  return { ...d, email: s.id, updatedAt: iso(d.updatedAt), lastSeen: iso(d.lastSeen) };
+};
+const blank = () => ({
+  ready: {},
+  user: current
+    ? {
+        uid: current.uid,
+        email: emailKey(current.email),
+        name: claims?.name || current.displayName || 'Пользователь',
+      }
+    : null,
+  member,
+  points: [],
+  requests: [],
+  history: [],
+  invites: [],
+  unlocated: [],
+  loading: !!current,
+  error: '',
+});
+const emit = () =>
+  callback?.({
+    ...state,
+    user: current
+      ? {
+          uid: current.uid,
+          email: emailKey(current.email),
+          name: claims?.name || current.displayName || 'Пользователь',
+        }
+      : null,
+    member,
+  });
+let thaw;
+function clear() {
+  clearTimeout(thaw);
+  applyLayers();
+  listeners.forEach((f) => f());
+  listeners = [];
+  state = blank();
 }
-export async function signIn(){if(!auth)throw Error('Firebase ещё не подключён');const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});if(location.hostname===firebaseConfig.authDomain&&(window.matchMedia('(display-mode: standalone)').matches||navigator.standalone))return signInWithRedirect(auth,provider);return signInWithPopup(auth,provider)}
-export async function logOut(){clear();accessUnsub?.();accessUnsub=null;current=null;member=null;claims=null;emit();return signOut(auth)}
-const requireRight=k=>{if(!current||!rights(member)[k])throw Error('Недостаточно прав')};
-const actor=()=>({actorUid:current.uid,actorEmail:emailKey(current.email),actorName:claims?.name||'Пользователь'});
-const author=()=>({authorUid:current.uid,authorEmail:emailKey(current.email),authorName:claims?.name||'Пользователь'});
-const ref=(c,k)=>doc(db,V2_COLLECTIONS[c],k);
-function history(kind,pointId,{requestId='',public:pub=true,authorEmail=emailKey(current.email),before=null,after=null,reason=''}={}){return{kind,pointId,requestId,public:pub,authorEmail,before,after,reason:String(reason),createdAt:serverTimestamp(),...actor()}}
-const freshPoint=(p,content,eventId,{newAuthor=author(),createdAt=serverTimestamp(),imported=false,source=normalizeSource()}={})=>({...p,content,version:p?p.version+1:1,authorUid:p?.authorUid??newAuthor.authorUid,authorEmail:p?.authorEmail??newAuthor.authorEmail,authorName:p?.authorName??newAuthor.authorName,createdAt:p?.createdAt??createdAt,updatedByUid:current.uid,updatedByName:claims?.name||'Пользователь',updatedAt:serverTimestamp(),source:p?.source??source,imported:p?.imported??imported,lastEventId:eventId});
-export async function savePoint(content,existing=null,comment=''){requireRight('write');content=normalizeContent(content);const pointId=existing?.id??id();if(existing&&contentEquals(existing,content))throw Error('Изменений нет');if(!rights(member).owner){await runTransaction(db,async tx=>{let base=null;if(existing){const s=await tx.get(ref('points',pointId));if(!s.exists()||s.data().version!==existing.version)throw Error('Точка уже изменилась. Откройте её заново.');base=s.data()}const r={kind:base?'edit':'new',pointId,before:base?.content??null,after:content,baseVersion:base?.version??0,...author(),comment:String(comment),createdAt:serverTimestamp(),status:'pending',decision:null};tx.set(ref('requests',id()),r)});return{status:'pending'}}
- await runTransaction(db,async tx=>{const pr=ref('points',pointId),ps=await tx.get(pr);let before=ps.exists()?ps.data():null;if(existing?(!before||before.version!==existing.version):!!before)throw Error('Конфликт версий');const e=id(),h=history(before?'edit':'create',pointId,{before:before?.content??null,after:content});tx.set(ref('history',e),h);tx.set(pr,freshPoint(before,content,e))});return{status:'published',id:pointId}
+function subscribe(key, q, mapper, rev) {
+  listeners.push(
+    onSnapshot(
+      q,
+      { includeMetadataChanges: true },
+      (snap) => {
+        if (rev !== revision) return;
+        state.ready[key] = !snap.metadata.fromCache && !snap.metadata.hasPendingWrites;
+        if (snap.metadata.fromCache) {
+          state[key] = [];
+          state.loading = true;
+          emit();
+          return;
+        }
+        state[key] = snap.docs.map(mapper);
+        state.loading = false;
+        emit();
+      },
+      (e) => {
+        if (rev !== revision) return;
+        state[key] = [];
+        state.error = e.code === 'permission-denied' ? 'Доступ изменился. Войдите заново.' : e.message;
+        emit();
+      },
+    ),
+  );
 }
-export async function decision(requestId,approve,reason=''){requireRight('moderate');await runTransaction(db,async tx=>{const rr=ref('requests',requestId),rs=await tx.get(rr);if(!rs.exists()||rs.data().status!=='pending')throw Error('Заявка уже рассмотрена');const r=rs.data(),pr=ref('points',r.pointId),ps=await tx.get(pr),p=ps.exists()?ps.data():null;if(approve&&(r.kind==='new'?!!p:!p||p.version!==r.baseVersion||!contentEquals(p,r.before)))throw Error('Конфликт версий: точка изменилась после подачи заявки');const e=id(),h=history(approve?'approve':'reject',r.pointId,{requestId,public:approve,authorEmail:r.authorEmail,before:r.before,after:r.after,reason});tx.set(ref('history',e),h);tx.update(rr,{status:approve?'approved':'rejected',decision:{...actor(),reason:String(reason),createdAt:serverTimestamp(),eventId:e}});if(approve)tx.set(pr,freshPoint(p,r.after,e,{newAuthor:r,createdAt:r.createdAt}))})}
-export async function removePoints(ids){requireRight('owner');for(const pointId of ids){await runTransaction(db,async tx=>{const pr=ref('points',pointId),ps=await tx.get(pr);if(!ps.exists())return;const p=ps.data(),e=id();tx.set(ref('history',e),history('delete',pointId,{before:p.content}));tx.set(ref('deletions',pointId),{eventId:e,version:p.version,actorUid:current.uid,createdAt:serverTimestamp()});tx.delete(pr)})}}
-export async function setInvite(email,role,permissions){requireRight('users');email=emailKey(email);if(!validEmail(email)||!['admin','contributor','viewer','blocked'].includes(role))throw Error('Проверьте email и роль');await runTransaction(db,async tx=>{const ir=ref('invites',email),s=await tx.get(ir),old=s.exists()?s.data():{};if(!rights(member).owner&&(role==='admin'||old.role==='admin'))throw Error('Только владелец назначает администраторов');const p=role==='admin'?{...emptyPerm(),...permissions}:emptyPerm();tx.set(ir,{email,role,permissions:p,uid:old.uid??'',name:old.name??'',lastSeen:old.lastSeen??null,updatedAt:serverTimestamp(),updatedBy:current.uid})})}
-export async function removeInvite(email){requireRight('users');await deleteDoc(ref('invites',emailKey(email)))}
-export async function importPoints(points,unlocated,onProgress=()=>{}){requireRight('transfer');if(points.length>1500)throw Error('До 1500 точек за один импорт');let added=0,skipped=0;for(const p of points){if(!validId(p.id))throw Error('Неверный ID импортируемой точки');const n=await runTransaction(db,async tx=>{const pr=ref('points',p.id),ps=await tx.get(pr);if(ps.exists())return 0;const e=id(),h=history('import',p.id,{after:p.content});const source=normalizeSource({...p.source,meta:{...p.source.meta,originalCreatedAt:p.source.meta?.originalCreatedAt??p.createdAt,originalAuthor:p.source.meta?.originalAuthor??p.authorName,originalUpdatedAt:p.source.meta?.originalUpdatedAt??p.updatedAt,originalUpdatedBy:p.source.meta?.originalUpdatedBy??p.updatedByName,originalDocId:p.source.meta?.originalDocId??p.id,originalVersion:p.source.meta?.originalVersion??p.version,originalAuthorUid:p.source.meta?.originalAuthorUid??p.authorUid,originalAuthorEmail:p.source.meta?.originalAuthorEmail??p.authorEmail,originalUpdatedByUid:p.source.meta?.originalUpdatedByUid??p.updatedByUid}});tx.set(ref('history',e),h);tx.set(pr,freshPoint(null,p.content,e,{imported:true,source}));return 1});added+=n;skipped+=1-n;onProgress({added,skipped,total:points.length})}
- let unlocatedCount=0;for(const raw of unlocated){const payload=JSON.stringify(raw);if(new TextEncoder().encode(payload).length>700000)throw Error('Слишком большие метаданные записи без координат');const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload)),key='u_'+Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');const n=await runTransaction(db,async tx=>{const r=ref('unlocated',key),s=await tx.get(r);if(s.exists())return 0;tx.set(r,{raw,importedBy:current.uid,createdAt:serverTimestamp()});return 1});unlocatedCount+=n}return{added,skipped,unlocated:unlocatedCount}}
+function setMember(m, rev) {
+  if (rev !== revision) return;
+  clear();
+  member = m;
+  state = blank();
+  state.loading = false;
+  emit();
+  const r = rights(member);
+  if (!r.active) {
+    if (m?.permissions?.until > Date.now())
+      thaw = setTimeout(() => setMember(m, rev), Math.min(2147483647, m.permissions.until - Date.now() + 30));
+    return;
+  }
+  listeners.push(
+    onSnapshot(
+      doc(db, V2_COLLECTIONS.system, 'layers'),
+      { includeMetadataChanges: true },
+      (snap) => {
+        if (rev !== revision || snap.metadata.fromCache) return;
+        applyLayers(snap.data()?.entries);
+        state.ready.layers = true;
+        state.layerRev = snap.data()?.revision || 0;
+        emit();
+      },
+      () => {
+        state.ready.layers = false;
+        state.layerRev = null;
+        emit();
+      },
+    ),
+  );
+  subscribe('points', coll('points'), mapPoint, rev);
+  subscribe(
+    'requests',
+    r.manager
+      ? coll('requests')
+      : query(coll('requests'), where('authorEmail', '==', emailKey(current.email))),
+    mapRequest,
+    rev,
+  );
+  subscribe(
+    'history',
+    r.manager ? coll('history') : query(coll('history'), where('public', '==', true)),
+    mapHistory,
+    rev,
+  );
+  if (r.manager) subscribe('invites', coll('invites'), mapInvite, rev);
+  if (r.transfer) subscribe('unlocated', coll('unlocated'), (s) => s.data().raw, rev);
+}
+export async function connect(onState) {
+  callback = onState;
+  valid();
+  const app = initializeApp(firebaseConfig, 'marex-v2-isolated');
+  auth = getAuth(app);
+  db = getFirestore(app);
+  try {
+    await setPersistence(auth, browserLocalPersistence);
+  } catch {
+    try {
+      await setPersistence(auth, browserSessionPersistence);
+    } catch {
+      await setPersistence(auth, inMemoryPersistence);
+    }
+  }
+  try {
+    await getRedirectResult(auth);
+  } catch (e) {
+    if (e.code !== 'auth/no-auth-event') state.error = e.message;
+  }
+  onAuthStateChanged(auth, async (user) => {
+    const rev = ++revision;
+    accessUnsub?.();
+    accessUnsub = null;
+    clear();
+    current = user;
+    claims = null;
+    member = null;
+    state = blank();
+    emit();
+    if (!user) return;
+    try {
+      claims = (await user.getIdTokenResult()).claims;
+      if (rev !== revision) return;
+      if (
+        claims.email_verified !== true ||
+        claims.firebase?.sign_in_provider !== 'google.com' ||
+        !user.email
+      ) {
+        setMember({ role: 'blocked' }, rev);
+        return;
+      }
+      try {
+        // Only the verified owner can get this path, even when the document is absent.
+        await getDocFromServer(doc(db, V2_COLLECTIONS.system, 'owner'));
+        setMember({ role: 'owner', permissions: { users: true, moderate: true, transfer: true } }, rev);
+        return;
+      } catch (e) {
+        if (e.code !== 'permission-denied') throw e;
+      }
+      const ref = doc(db, V2_COLLECTIONS.invites, emailKey(user.email));
+      accessUnsub = onSnapshot(
+        ref,
+        { includeMetadataChanges: true },
+        async (snap) => {
+          if (rev !== revision) return;
+          if (snap.metadata.fromCache) {
+            setMember(null, rev);
+            return;
+          }
+          const m = snap.exists() ? snap.data() : { role: 'blocked' };
+          const prior = member;
+          const changed =
+            prior?.role !== m.role || JSON.stringify(prior?.permissions) !== JSON.stringify(m.permissions);
+          if (changed) setMember(m, rev);
+          if (rights(m).active && (!m.uid || m.uid !== user.uid)) {
+            try {
+              await setDoc(
+                ref,
+                { uid: user.uid, name: claims.name || 'Пользователь', lastSeen: serverTimestamp() },
+                { merge: true },
+              );
+            } catch (e) {
+              console.warn('Invite activation:', e.code);
+            }
+          }
+        },
+        (e) => {
+          setMember({ role: 'blocked' }, rev);
+          state.error = e.message;
+          emit();
+        },
+      );
+    } catch (e) {
+      setMember({ role: 'blocked' }, rev);
+      state.error = e.message;
+      emit();
+    }
+  });
+}
+export async function signIn() {
+  if (!auth) throw Error('Firebase ещё не подключён');
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  if (
+    location.hostname === firebaseConfig.authDomain &&
+    (window.matchMedia('(display-mode: standalone)').matches || navigator.standalone)
+  )
+    return signInWithRedirect(auth, provider);
+  return signInWithPopup(auth, provider);
+}
+export async function logOut() {
+  clear();
+  accessUnsub?.();
+  accessUnsub = null;
+  current = null;
+  member = null;
+  claims = null;
+  emit();
+  return signOut(auth);
+}
+const requireRight = (k) => {
+  if (!current || !rights(member)[k]) throw Error('Недостаточно прав');
+};
+const actor = () => ({
+  actorUid: current.uid,
+  actorEmail: emailKey(current.email),
+  actorName: claims?.name || 'Пользователь',
+});
+const author = () => ({
+  authorUid: current.uid,
+  authorEmail: emailKey(current.email),
+  authorName: claims?.name || 'Пользователь',
+});
+const ref = (c, k) => doc(db, V2_COLLECTIONS[c], k);
+function history(
+  kind,
+  pointId,
+  {
+    requestId = '',
+    public: pub = true,
+    authorEmail = emailKey(current.email),
+    before = null,
+    after = null,
+    reason = '',
+  } = {},
+) {
+  return {
+    kind,
+    pointId,
+    requestId,
+    public: pub,
+    authorEmail,
+    before,
+    after,
+    reason: String(reason),
+    createdAt: serverTimestamp(),
+    ...actor(),
+  };
+}
+const freshPoint = (
+  p,
+  content,
+  eventId,
+  { newAuthor = author(), createdAt = serverTimestamp(), imported = false, source = normalizeSource() } = {},
+) => ({
+  ...p,
+  content,
+  version: p ? p.version + 1 : 1,
+  authorUid: p?.authorUid ?? newAuthor.authorUid,
+  authorEmail: p?.authorEmail ?? newAuthor.authorEmail,
+  authorName: p?.authorName ?? newAuthor.authorName,
+  createdAt: p?.createdAt ?? createdAt,
+  updatedByUid: current.uid,
+  updatedByName: claims?.name || 'Пользователь',
+  updatedAt: serverTimestamp(),
+  source: p?.source ?? source,
+  imported: p?.imported ?? imported,
+  lastEventId: eventId,
+});
+export async function savePoint(content, existing = null, comment = '') {
+  requireRight(existing ? 'edit' : 'add');
+  content = normalizeContent(content);
+  const pointId = existing?.id ?? id();
+  if (existing && contentEquals(existing, content)) throw Error('Изменений нет');
+  if (!rights(member).publish) {
+    await runTransaction(db, async (tx) => {
+      let base = null;
+      if (existing) {
+        const s = await tx.get(ref('points', pointId));
+        if (!s.exists() || s.data().version !== existing.version)
+          throw Error('Точка уже изменилась. Откройте её заново.');
+        base = s.data();
+      }
+      const r = {
+        kind: base ? 'edit' : 'new',
+        pointId,
+        before: base?.content ?? null,
+        after: content,
+        baseVersion: base?.version ?? 0,
+        ...author(),
+        comment: String(comment),
+        createdAt: serverTimestamp(),
+        status: 'pending',
+        decision: null,
+      };
+      tx.set(ref('requests', id()), r);
+    });
+    return { status: 'pending' };
+  }
+  await runTransaction(db, async (tx) => {
+    const pr = ref('points', pointId),
+      ps = await tx.get(pr);
+    let before = ps.exists() ? ps.data() : null;
+    if (existing ? !before || before.version !== existing.version : !!before) throw Error('Конфликт версий');
+    const e = id(),
+      h = history(before ? 'edit' : 'create', pointId, { before: before?.content ?? null, after: content });
+    tx.set(ref('history', e), h);
+    tx.set(pr, freshPoint(before, content, e));
+  });
+  return { status: 'published', id: pointId };
+}
+export async function decision(requestId, approve, reason = '', correction = null) {
+  requireRight('moderate');
+  await runTransaction(db, async (tx) => {
+    const rr = ref('requests', requestId),
+      rs = await tx.get(rr);
+    if (!rs.exists() || rs.data().status !== 'pending') throw Error('Заявка уже рассмотрена');
+    const r = rs.data(),
+      pr = ref('points', r.pointId),
+      ps = await tx.get(pr),
+      p = ps.exists() ? ps.data() : null;
+    if (
+      approve &&
+      (r.kind === 'new' ? !!p : !p || p.version !== r.baseVersion || !contentEquals(p, r.before))
+    )
+      throw Error('Конфликт версий: точка изменилась после подачи заявки');
+    const published = approve && correction ? normalizeContent(correction) : r.after;
+    const e = id(),
+      h = history(approve ? 'approve' : 'reject', r.pointId, {
+        requestId,
+        public: approve,
+        authorEmail: r.authorEmail,
+        before: r.before,
+        after: published,
+        reason,
+      });
+    tx.set(ref('history', e), h);
+    tx.update(rr, {
+      status: approve ? 'approved' : 'rejected',
+      decision: {
+        ...actor(),
+        ...(correction && approve ? { published } : {}),
+        reason: String(reason),
+        createdAt: serverTimestamp(),
+        eventId: e,
+      },
+    });
+    if (approve) tx.set(pr, freshPoint(p, published, e, { newAuthor: r, createdAt: r.createdAt }));
+  });
+}
+export async function removePoints(ids) {
+  requireRight('remove');
+  for (const pointId of ids) {
+    await runTransaction(db, async (tx) => {
+      const pr = ref('points', pointId),
+        ps = await tx.get(pr);
+      if (!ps.exists()) return;
+      const p = ps.data(),
+        e = id();
+      tx.set(ref('history', e), history('delete', pointId, { before: p.content }));
+      tx.set(ref('deletions', pointId), {
+        eventId: e,
+        version: p.version,
+        actorUid: current.uid,
+        createdAt: serverTimestamp(),
+      });
+      tx.delete(pr);
+    });
+  }
+}
+export async function setInvite(email, role, permissions) {
+  requireRight('users');
+  email = emailKey(email);
+  if (!validEmail(email) || !['admin', 'contributor', 'viewer', 'blocked'].includes(role))
+    throw Error('Проверьте email и роль');
+  await runTransaction(db, async (tx) => {
+    const ir = ref('invites', email),
+      s = await tx.get(ir),
+      old = s.exists() ? s.data() : {};
+    if (!rights(member).owner && (role === 'admin' || old.role === 'admin'))
+      throw Error('Только владелец назначает администраторов');
+    const p = rights(member).owner
+      ? { ...emptyPerm(), ...permissions }
+      : { ...(old.permissions || emptyPerm()), until: permissions.until };
+    tx.set(ir, {
+      email,
+      role,
+      permissions: p,
+      uid: old.uid ?? '',
+      name: old.name ?? '',
+      lastSeen: old.lastSeen ?? null,
+      updatedAt: serverTimestamp(),
+      updatedBy: current.uid,
+    });
+  });
+}
+export async function removeInvite(email) {
+  requireRight('users');
+  await deleteDoc(ref('invites', emailKey(email)));
+}
+export async function importPoints(points, unlocated, onProgress = () => {}) {
+  requireRight('transfer');
+  if (points.length > 1500) throw Error('До 1500 точек за один импорт');
+  let added = 0,
+    skipped = 0;
+  for (const p of points) {
+    if (!validId(p.id)) throw Error('Неверный ID импортируемой точки');
+    const n = await runTransaction(db, async (tx) => {
+      const pr = ref('points', p.id),
+        ps = await tx.get(pr);
+      if (ps.exists()) return 0;
+      const e = id(),
+        h = history('import', p.id, { after: p.content });
+      const source = normalizeSource({
+        ...p.source,
+        meta: {
+          ...p.source.meta,
+          originalCreatedAt: p.source.meta?.originalCreatedAt ?? p.createdAt,
+          originalAuthor: p.source.meta?.originalAuthor ?? p.authorName,
+          originalUpdatedAt: p.source.meta?.originalUpdatedAt ?? p.updatedAt,
+          originalUpdatedBy: p.source.meta?.originalUpdatedBy ?? p.updatedByName,
+          originalDocId: p.source.meta?.originalDocId ?? p.id,
+          originalVersion: p.source.meta?.originalVersion ?? p.version,
+          originalAuthorUid: p.source.meta?.originalAuthorUid ?? p.authorUid,
+          originalAuthorEmail: p.source.meta?.originalAuthorEmail ?? p.authorEmail,
+          originalUpdatedByUid: p.source.meta?.originalUpdatedByUid ?? p.updatedByUid,
+        },
+      });
+      tx.set(ref('history', e), h);
+      tx.set(pr, freshPoint(null, p.content, e, { imported: true, source }));
+      return 1;
+    });
+    added += n;
+    skipped += 1 - n;
+    onProgress({ added, skipped, total: points.length });
+  }
+  let unlocatedCount = 0;
+  for (const raw of unlocated) {
+    const payload = JSON.stringify(raw);
+    if (new TextEncoder().encode(payload).length > 700000)
+      throw Error('Слишком большие метаданные записи без координат');
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload)),
+      key = 'u_' + Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
+    const n = await runTransaction(db, async (tx) => {
+      const r = ref('unlocated', key),
+        s = await tx.get(r);
+      if (s.exists()) return 0;
+      tx.set(r, { raw, importedBy: current.uid, createdAt: serverTimestamp() });
+      return 1;
+    });
+    unlocatedCount += n;
+  }
+  return { added, skipped, unlocated: unlocatedCount };
+}
+
+export async function saveLayers(entries, expected) {
+  requireRight('owner');
+  await runTransaction(db, async (tx) => {
+    const d = ref('system', 'layers'),
+      snap = await tx.get(d);
+    if ((snap.data()?.revision || 0) !== expected)
+      throw Error('Список слоёв изменился. Откройте настройки заново.');
+    tx.set(d, { entries, revision: expected + 1, keys: entries.map((x) => x.key) });
+  });
+}
