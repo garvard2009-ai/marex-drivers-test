@@ -5,7 +5,7 @@ import {monitor,count,explain,geoLimit,usage} from './services.js?v=13';
 import {duplicates,localList,permit,gpsPosition,checkVisit} from './driver-tools.js?v=13';
 import {missingFields,gaps,activity,week,picture,publishContent} from './road.js?v=13';
 import {searchAddress,clearAddressSearch} from './address-search.js?v=13';
-import {exploreView} from './explore.js?v=13';
+import {exploreView} from './explore.js?v=14';
 import names from './gazetteer.js?v=roadcities4';
 import {lookup,pair,fold} from './finder.js?v=13';
 import {belgianName,cityTest,cityPrefix,inKontich,localCity,cityOptions,cityShape} from './cities.js?v=13';
@@ -522,11 +522,12 @@ function compareCards(r){
  const card=(c,values,title)=>'<article class="card pad"><strong>'+title+'</strong>'+Object.entries(values).map(([k,v])=>'<div class="'+(before[k]!==after[k]?'changed':'')+'"><small>'+esc(k)+'</small>'+esc(v||'—')+'</div>').join('')+photoGrid(c)+'</article>';
  return '<div class="road-compare">'+(r.before?card(r.before,before,'Было'):'')+card(r.after,after,'Предложено')+'</div>';
 }
+const onMap=kind=>kind==='near'?nearMode==='map':kind==='points'&&listMode==='map';
 const layerSelect = (kind, selected) =>
   '<select aria-label="Слой" id="' +
   kind +
   '-layer"><option value="">Все слои</option>' +
-  LAYERS.map(
+  (onMap(kind)?mapLayers():LAYERS).map(
     (l) =>
       '<option ' +
       (selected === l.name ? 'selected' : '') +
@@ -605,7 +606,7 @@ function allPoints() {
 }
 function results(kind) {
   const near=kind==='near',value=near?nearQuery:query,city=currentCity(value);
-  return lookup(visible(),{layer:near?nearLayer:listLayer,query:value,facility:near?'':facility,city,
+  return lookup(onMap(kind)?mapPoints():visible(),{layer:near?nearLayer:listLayer,query:value,facility:near?'':facility,city,
    pos:near?pos:null,radius:near&&pos&&!city&& !value.trim()?radius:null});
 }
 function pointRow(p, d, bulk = false) {
@@ -1533,9 +1534,59 @@ function rowAction(icon, title, sub, action) {
     '</small></span><span class="arrow">›</span></button>'
   );
 }
+function mapLayers(){
+ const active=activeLayers(),hidden=new Set(personal('hidden-layers'));
+ const chosen=active.filter(l=>!hidden.has(l.name));
+ // If the last chosen layer was archived, keep the map usable.
+ return chosen.length?chosen:active.slice(0,1);
+}
+function mapPoints(){
+ const allowed=new Set(mapLayers().map(l=>l.name));
+ return state.points.filter(p=>allowed.has(p.content.category));
+}
+function layerCount(){return 'На карте · '+mapLayers().length+' из '+activeLayers().length}
+function saveMapLayers(names){
+ const active=activeLayers();
+ if(!active.some(l=>names.has(l.name)))return 'Оставьте хотя бы один слой';
+ try{
+  personal('hidden-layers',prev=>{
+   const hidden=new Set(prev);
+   for(const l of active)if(names.has(l.name))hidden.delete(l.name);else hidden.add(l.name);
+   return [...hidden];
+  });
+ }catch{return 'Не удалось сохранить выбор на устройстве'}
+ criteria={};
+ if(mapMemory)mapMemory.layers=null;
+ if(!names.has(nearLayer))nearLayer='';
+ return '';
+}
+function personalLayers(){
+ const active=activeLayers(),chosen=new Set(mapLayers().map(l=>l.name));
+ if(!active.length)return notify('Нет доступных слоёв');
+ modal('Мои слои','<p class="tiny">Отключённые слои не появятся на карте, в её поиске и списке фильтров. Выбор сохраняется на этом устройстве для вашего аккаунта.</p>'+
+ '<div class="my-layer-head"><strong id="my-total" aria-live="polite">'+layerCount()+'</strong><button class="blue" type="button" id="my-all">Включить все</button></div>'+
+ '<div class="card" id="my-layers">'+active.map((l,i)=>'<label class="my-layer">'+mark(l)+'<span>'+esc(l.title||l.name)+'</span><input type="checkbox" data-index="'+i+'" '+(chosen.has(l.name)?'checked':'')+'></label>').join('')+'</div>'+
+ '<div class="my-footer"><small id="my-error" role="alert"></small><button class="primary wide" type="button" data-action="close">Готово</button></div>');
+ const inputs=[...$('#my-layers').querySelectorAll('input')];
+ function update(all){
+   const names=new Set(inputs.filter(x=>all||x.checked).map(x=>active[+x.dataset.index].name));
+   const error=saveMapLayers(names);
+   const actual=new Set(mapLayers().map(l=>l.name));
+   for(const x of inputs)x.checked=actual.has(active[+x.dataset.index].name);
+   $('#my-error').textContent=error;
+   $('#my-total').textContent=layerCount();
+   $('#my-all').disabled=actual.size===active.length;
+   const count=$('[data-action="personalLayers"] small');
+   if(count)count.textContent=layerCount();
+ }
+ $('#my-all').disabled=chosen.size===active.length;
+ $('#my-all').onclick=()=>update(true);
+ $('#my-layers').onchange=()=>update(false);
+}
 function settings() {
   return (
     '<h1>Профиль и настройки</h1><div class="card road-menu">'+
+    rowAction('▱','Мои слои',layerCount(),'personalLayers')+
     (R().manager?row('♛','Админ-кабинет','Пользователи, роли и права','admin'):'')+
     (R().transfer?row('⇅','Резервная копия и экспорт','JSON, Google Мои карты','transfer'):'')+
     (R().owner?rowAction('▱','Конструктор карты','Слои, вопросы и блоки','layers'):'')+
@@ -1735,6 +1786,7 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.disabled) return;
   const d = b.dataset;
+  if(d.action==='personalLayers'&&R().active)return personalLayers();
   if(tripAction(d,state,R(),copy,notify,esc))return;
   if(specialAction(d,b))return;
   if (d.layer) {
@@ -1745,6 +1797,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.viewMode) {
+    if(d.viewMode==='map'&&listLayer&&!mapLayers().some(l=>l.name===listLayer))return notify('Слой скрыт. Проверьте «Мои слои» в профиле.');
     listMode = d.viewMode;
     render();
     return;
@@ -1766,6 +1819,7 @@ document.addEventListener('click', (e) => {
   }
   if (d.mode) {
     if(page==='near'&&nearMode==='map'&&map?.getCenter){nearView={center:map.getCenter(),zoom:map.getZoom()};}
+    if(d.mode==='map'&&!mapLayers().some(l=>l.name===nearLayer))nearLayer='';
     nearMode = d.mode;nearSelected=null;
     render();
     return;
@@ -1777,6 +1831,7 @@ document.addEventListener('click', (e) => {
   }
   if(d.showMap){
     const p=state.points.find(x=>x.id===d.showMap);if(!p)return;
+    if(!mapLayers().some(l=>l.name===p.content.category))return notify('Слой скрыт. Проверьте «Мои слои» в профиле.');
     close();if(page!=='explore')nav('explore');explorer?.go(p.id);return;
   }
   if (d.point) {
@@ -2072,7 +2127,10 @@ document.addEventListener('submit', (e) => {
       const res = await backend.savePoint(c, existing, new FormData(f).get('comment') || '');
       if(!f.isConnected)return;
       close();
-      if(res.status==='published'&&view&&view===explorer)view.saved(res.id||existing?.id,c,!existing);
+      if(res.status==='published'&&view&&view===explorer){
+        if(!mapLayers().some(l=>l.name===c.category))return notify('Точка опубликована. Слой скрыт в «Моих слоях».');
+        view.saved(res.id||existing?.id,c,!existing);
+      }
       notify(res.status === 'published' ? 'Точка опубликована' : 'Заявка отправлена на проверку');
     }, b);
   } else if (f.id === 'decision-form') {
@@ -2646,20 +2704,20 @@ const knownCities=new Set(cityNames.map(n=>n.key));
 let criteria={};
 function fieldFilter(){
  const selected=LAYERS.find(l=>l.name===criteria.layer&&!l.archived);
- const possible=activeLayers().filter(l=>questions(l).some(f=>!f.archived&&f.filter));
+ const possible=mapLayers().filter(l=>questions(l).some(f=>!f.archived&&f.filter));
  if(!possible.length)return '';
  const current=possible.includes(selected)?selected:null;
  return '<details class="filter-box" '+(current?'open':'')+'><summary>Фильтры карточек</summary><select aria-label="Слой для фильтра" data-rule="layer"><option value="">Без фильтра</option>'+possible.map(l=>'<option value="'+esc(l.name)+'" '+(current===l?'selected':'')+'>'+esc(l.title||l.name)+'</option>').join('')+'</select>'+
  (current?questions(current).filter(f=>f.filter&&!f.archived).map(f=>input(f,criteria[f.id]||'',true)).join('')+'<button type="button" class="blue" data-clear-rules>Сбросить фильтры</button>':'')+'</details>';
 }
 function filteredMap(layerSet){
- const selected=activeLayers().find(l=>l.name===criteria.layer);
- return visible().filter(p=>(!layerSet||layerSet.has(p.content.category))&&(!selected||p.content.category===selected.name&&matches(p.content,selected,criteria)));
+ const selected=mapLayers().find(l=>l.name===criteria.layer);
+ return mapPoints().filter(p=>(!layerSet||layerSet.has(p.content.category))&&(!selected||p.content.category===selected.name&&matches(p.content,selected,criteria)));
 }
 function mountExplorer(root){
  explorer?.destroy();
  explorer=exploreView({
- root,fieldFilter,changeRule:(id,value)=>{if(id==='layer')criteria=value?{layer:value}:{};else criteria[id]=value},trip:p=>tripButtons(p,R(),state.user.uid,esc),glyph,visit,favoritesButton,visitButton,memory:mapMemory,leaflet:loadLeaflet,tiles,searchBox,layers:LAYERS,position:pos,esc,details,notify,
+ root,fieldFilter,changeRule:(id,value)=>{if(id==='layer')criteria=value?{layer:value}:{};else criteria[id]=value},trip:p=>tripButtons(p,R(),state.user.uid,esc),glyph,visit,favoritesButton,visitButton,memory:mapMemory,leaflet:loadLeaflet,tiles,searchBox,layers:mapLayers,position:pos,esc,details,notify,
  rights:R,add:addFromMap,placePin:beginDraft,edit:p=>{if(R().edit)form('',p)},
  locate:v=>{pos=v},allowed:()=>R().share,changed:searchChanged,hint:renderCityHint,isCity:v=>!!currentCity(v),resolve:resolveCity,
  getItems:(value,layer)=>lookup(filteredMap(layer),{query:value,city:currentCity(value)}),

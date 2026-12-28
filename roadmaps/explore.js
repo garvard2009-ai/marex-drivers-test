@@ -90,6 +90,11 @@ export function exploreView({root,trip,fieldFilter,changeRule,leaflet,tiles,sear
  }
  function refresh(adjust=false,keepView=false){
    if(closed||!target.isConnected)return;
+   if(layer){
+     const available=new Set(layers().map(l=>l.name));
+     for(const key of layer)if(!available.has(key))layer.delete(key);
+     if(!layer.size){layer=null;changeRule('layer','')}
+   }
    const empty=!rows.length;rows=getItems(value,layer);if(!keepView&&empty&&rows.length&&map&&!me&&!memory?.center&&!value&&!placing)fit();hint(value);
    drawChips();
    if(awaitingId&&rows.some(r=>r.p.id===awaitingId)){chosen=awaitingId;awaitingId=''}
@@ -104,7 +109,7 @@ export function exploreView({root,trip,fieldFilter,changeRule,leaflet,tiles,sear
  }
  function drawChips(){
    toggle.querySelector('small').textContent=layer?String(layer.size):'';
-   chips.innerHTML=[{name:'',title:'Все слои',icon:'✓',color:'#3767bd'},...layers.filter(l=>!l.archived)].map(l=>{
+   chips.innerHTML=[{name:'',title:'Все слои',icon:'✓',color:'#3767bd'},...layers()].map(l=>{
      const on=!!(l.name?layer?.has(l.name):!layer);
      return '<button aria-pressed="'+on+'" data-filter="'+esc(l.name)+'"><span class="layer-icon" style="background:'+l.color+'">'+glyph(l)+'</span><span>'+esc(l.title||l.name)+'</span><b>'+(on?'✓':'')+'</b></button>'
    }).join('');
