@@ -1,9 +1,9 @@
-const CACHE = 'marex-v2-isolated-shell-20261228-mpoint-4',
+const CACHE = 'marex-v2-isolated-shell-20261228-mpoint-5',
   SHELL = [
     './',
     './index.html',
     './style.css?v=mpoint3',
-    './app.js?v=mpoint4',
+    './app.js?v=mpoint5',
     './core.js?v=mpoint3',
     './firebase-backend.js?v=mpoint3',
     './firebase-config.js',

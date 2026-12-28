@@ -1424,10 +1424,15 @@ async function prepareAddressBatch(button){
     notify('Подготовлено адресов: '+b.proposals.length+'; исходная база не изменена.');
   },button);
 }
+function confirmAddressBatchDialog(){
+  const b=addressBatch;
+  if(busy||!R().owner||!b||b.uid!==state.user?.uid||!b.proposals.length)return;
+  modal('Подтвердить добавление адресов','<div class="card pad"><strong>Сохранить '+b.proposals.length+' предложенных адресов?</strong><p>Адреса будут отмечены «Требует проверки». Исходные заметки и координаты сохраняются. Изменённые после подготовки точки будут пропущены.</p><p class="tiny">Сначала скачайте и проверьте резервную копию исходной базы.</p><button class="primary wide" data-action="confirmApplyAddressBatch">Подтвердить добавление</button><button class="ghost wide" data-action="addressBatch">Отмена</button></div>');
+}
 async function applyAddressBatch(button){
   const b=addressBatch;
-  if(!R().owner||!b||b.uid!==state.user?.uid||!b.proposals.length)return;
-  if(!confirm('Сохранить '+b.proposals.length+' предложенных адресов в существующих точках? Они будут помечены непроверенными. Скачайте резервную копию заранее.'))return;
+  if(busy||!R().owner||!b||b.uid!==state.user?.uid||!b.proposals.length)return;
+  addressBatchDialog();
   addressBatchStop=false;
   await run(async()=>{
     const remaining=[];let added=0,skipped=0;
@@ -1695,7 +1700,8 @@ document.addEventListener('click', (e) => {
   if(a==='loadAddressBatch'&&R().owner&&!busy){$('#geo-batch-file')?.click();return;}
   if(a==='stopAddressBatch'){addressBatchStop=true;return;}
   if(a==='downloadAddressBatch'&&R().owner&&addressBatch?.uid===state.user?.uid){download(JSON.stringify({version:1,proposals:addressBatch.proposals.map(({p,a})=>({id:p.id,version:p.version,address:a})),errors:addressBatch.errors},null,2),'mpoint-address-proposals.json','application/json');return;}
-  if(a==='applyAddressBatch'){applyAddressBatch(b);return;}
+  if(a==='applyAddressBatch'){confirmAddressBatchDialog();return;}
+  if(a==='confirmApplyAddressBatch'){applyAddressBatch(b);return;}
   if(a==='toggleNearSearch'){nearSearchOpen=!nearSearchOpen;const e=$('.near-search-box');if(e){e.hidden=!nearSearchOpen;if(nearSearchOpen)$('#near-search')?.focus();}return;}
   if(a==='closeNearPoint'){nearSelected=null;renderNearSelected();return;}
   if(a==='lookupAddress'){requestFormAddress(true);return;}
@@ -1762,18 +1768,24 @@ document.addEventListener('click', (e) => {
     } else copy(text);
     return;
   }
-  if (a === 'exportKml' || a === 'exportJson') {
+  if (a === 'exportJson') {
+    if (!readyToExport()) return;
+    modal('Резервная копия JSON','<div class="card pad"><strong>Скачать закрытые данные?</strong><p>Копия содержит '+state.points.length+' точек и '+state.unlocated.length+' записей без координат. Храните её безопасно.</p><button class="primary wide" data-action="confirmExportJson">Скачать резервную копию JSON</button><button class="ghost wide" data-action="close">Отмена</button></div>');
+    return;
+  }
+  if (a === 'confirmExportJson') {
+    if(!readyToExport())return;
+    download(makeBackup(state.points,state.unlocated),'marex-backup.json','application/json');
+    localStorage.setItem(backupKey(),Date.now());close();render();notify('Экспорт создан');return;
+  }
+  if (a === 'exportKml') {
     if (!readyToExport()) return;
     if (R().transfer && confirm('Скачать закрытые данные? Храните файл безопасно.')) {
       download(
-        a === 'exportKml' ? makeKML(state.points) : makeBackup(state.points, state.unlocated),
-        a === 'exportKml' ? 'marex-points.kml' : 'marex-backup.json',
-        a === 'exportKml' ? 'application/vnd.google-earth.kml+xml' : 'application/json',
+        makeKML(state.points),
+        'marex-points.kml',
+        'application/vnd.google-earth.kml+xml',
       );
-      if (a === 'exportJson') {
-        localStorage.setItem(backupKey(), Date.now());
-        render();
-      }
       notify('Экспорт создан');
     }
     return;
