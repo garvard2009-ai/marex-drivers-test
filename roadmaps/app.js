@@ -1,3 +1,4 @@
+import {listDrafts,draftSession,removeDraft} from './drafts.js?v=16';
 import {builder} from './builder.js?v=13';
 import {extended,customForm,readFields,answer,display,questions,input,matches} from './fields.js?v=13';
 import {tripButtons,tripAction,navChoices,navigators} from './navigation.js?v=13';
@@ -169,7 +170,7 @@ async function start() {
       const change = old.user?.uid !== s.user?.uid || oldRole !== newRole;
       if (change) {
         if(old.user?.uid!==s.user?.uid||s.member?.publicMap)page='explore';
-        disposeMap();mapMemory=null;criteria={};taskGPS=null;pos=null;close();clearTimeout(toastTimer);$('#toast').classList.remove('show');$('#toast').textContent='';
+        disposeMap();mapMemory=null;criteria={};taskGPS=null;pos=null;close(true);clearTimeout(toastTimer);$('#toast').classList.remove('show');$('#toast').textContent='';
         lastReview=[];clearAddressSearch();resetCity();homeValue='';trail = [];
         query = nearQuery = listLayer = nearLayer = '';
 
@@ -209,7 +210,15 @@ function modal(title, body) {
   if (!$('#dialog').open) $('#dialog').showModal();
   $('#dialog').scrollTop = 0;
 }
-function close() {
+function close(force=false) {
+  const local=editDraft?.local;
+  if(local){
+    if(!force&&editDraft.sending){notify('Дождитесь окончания отправки');return}
+    if(!force&&editDraft.processing){notify('Подождите, обрабатывается фото');return}
+    const ok=local.flush();
+    if(!ok&&!force&&!confirm('Последние изменения не сохранены. Всё равно закрыть?'))return;
+    local.finish();
+  }
   addAbort?.abort();
   clearPreview(); notePhotos=[];
   if ($('#dialog').open) $('#dialog').close();
@@ -217,6 +226,7 @@ function close() {
   modalPoint = null;
   editDraft = null;
   importDraft = null;
+  if(local&&!force&&R().active&&['drafts','home'].includes(page))render();
 }
 $('#dialog').addEventListener('cancel', (e) => {
   e.preventDefault();
@@ -300,6 +310,7 @@ function render() {
   if(page==='explore'){mountExplorer(out);return}
   if(page==='home')out.innerHTML=home();
   else if(['opened','stars'].includes(page))out.innerHTML=personalPage(page);
+  else if(page==='drafts')out.innerHTML=draftsPage();
   else if(page==='tasks')out.innerHTML=taskPage();
   else if(page==='recent')out.innerHTML=recentPage();
   else if(page==='layerPage')out.innerHTML=layerPage();
@@ -444,10 +455,43 @@ function recentPage(){
  const items=weekly();
  return '<h1>Новые точки · '+items.length+'</h1><p class="subtitle">Опубликованы за последние 7 дней</p><div class="card">'+(items.map(p=>pointRow(p,null)).join('')||'<div class="empty">За неделю новых точек нет</div>')+'</div>'
 }
+function draftCount(){
+ try{return listDrafts(state.user.uid).length}catch{return '—'}
+}
+function draftsShortcut(){
+ const count=draftCount();
+ return count>0?'<button type="button" class="ghost wide" data-nav="drafts">Продолжить черновик · '+count+'</button>':'';
+}
+function draftsPage(){
+ if(!R().add)return '<p>Для добавления точек необходимо разрешение администратора.</p>';
+ let records;
+ try{records=listDrafts(state.user.uid)}catch{return '<p>Хранилище браузера недоступно.</p>'}
+ return '<div class="request-head"><h1>Черновики · '+records.length+'</h1><button class="blue" data-nav="add">＋ Новая точка</button></div>'+
+ '<p class="tiny">Только для вашего аккаунта в этом браузере. При очистке данных сайта черновики удалятся. На карту и на проверку они не отправлены.</p>'+
+ (records.map(d=>{
+   const c=d.c;
+   return '<div class="card draft-item"><button class="row wide" data-resume="'+esc(d.id)+'">'+mark(layer(c.category))+
+    '<span class="fill"><strong>'+esc(c.name?.trim()||'Без названия')+'</strong><small>'+esc(titleOf(c.category))+' · '+esc(fmtDate(d.updated))+'</small>'+
+    '<small>'+esc(d.coords||'Без координат')+(c.photos?.length?' · Фото '+c.photos.length:'')+'</small>'+
+    (c.notes?'<small>'+esc(c.notes.slice(0,100))+'</small>':'')+'</span><span class="arrow">›</span></button>'+
+    '<button class="blue danger" data-discard="'+esc(d.id)+'">Удалить черновик</button></div>';
+ }).join('')||'<div class="card empty">Пока нет черновиков. Начните добавлять точку, чтобы сохранить её здесь.</div>');
+}
+function draftAction(d){
+ if(!R().add)return;
+ try{
+   const item=listDrafts(state.user.uid).find(x=>x.id===(d.resume||d.discard));
+   if(!item){render();return notify('Черновик уже закрыт или удалён')}
+   if(d.discard){
+     if(confirm('Удалить личный черновик «'+(item.c.name?.trim()||item.coords||titleOf(item.c.category))+'»?')){removeDraft(state.user.uid,item);render()}
+   }else form(item.c.category,null,null,null,item);
+ }catch(e){fail(e)}
+}
 function home(){
  const n=weekly().length,t=taskRows().length,pending=state.requests.filter(r=>r.status==='pending').length;
  return '<div class="summary"><h1>Меню</h1><button class="count-week" data-nav="recent" aria-label="Новые точки за 7 дней">'+state.points.length.toLocaleString('ru')+' точек'+(n?' <b>+'+n+'</b>':'')+'</button></div>'+
  '<div class="card road-menu">'+row('⌖','Карта','','explore')+
+ (R().add?row('✎','Черновики','','drafts','<span class="badge">'+draftCount()+'</span>'):'')+
  row('★','Избранное','','stars','<small>'+savedPoints('stars').length+'</small>')+
  row('◷','Недавно открытые','','opened')+
  row('▱','Слои','','layerPage','<small>'+activeLayers().length+'</small>')+
@@ -466,7 +510,7 @@ function attachGallery(){
    const photos=draft.c.photos||[],box=$('#road-gallery');
    box.innerHTML=photos.map((s,i)=>'<button type="button" data-remove="'+i+'" aria-label="Удалить фотографию"><img alt="" src="'+esc(s)+'"><b>×</b></button>').join('');
    input.disabled=photos.length>=3;$('#road-count').textContent=photos.length+' / 3';
-   box.onclick=e=>{const btn=e.target.closest('[data-remove]');if(btn&&!draft.processing){draft.c.photos.splice(+btn.dataset.remove,1);draw()}};
+   box.onclick=e=>{const btn=e.target.closest('[data-remove]');if(btn&&!draft.processing){draft.c.photos.splice(+btn.dataset.remove,1);draft.local?.change();draw()}};
  };
  draw();
  input.onchange=async()=>{
@@ -481,7 +525,7 @@ function attachGallery(){
     if(!validImage(s))throw Error('Не удалось подготовить фото');
     added.push(s);
    }
-   draft.c.photos=[...(draft.c.photos||[]),...added];
+   draft.c.photos=[...(draft.c.photos||[]),...added];draft.local?.change();
   }catch(e){notify(e.message)}finally{draft.processing=false;if(f.isConnected){input.value='';draw()}}
  };
 }
@@ -681,7 +725,7 @@ async function gps(forForm = false, automatic=false) {
     if(!current()){restore();return;}
     restore();
     const v={lat:+p.coords.latitude.toFixed(6),lng:+p.coords.longitude.toFixed(6)};
-    if(forForm){formEl.elements.coords.value=formatCoordinates(v);editDraft.updateReset();preview();}
+    if(forForm){formEl.elements.coords.value=formatCoordinates(v);editDraft.updateReset();editDraft.local?.change();preview();}
     else{pos=v;refitNear=true;nearSelected=null;render();}
     if(!automatic)notify('Координаты определены');
   },e=>{
@@ -798,7 +842,7 @@ function redrawMap(items,pan=false) {
 function newLayer() {
   modal(
     'Новая точка',
-    '<p class="subtitle">Выберите слой</p><div class="card">' +
+    (page==='drafts'?'':draftsShortcut())+'<p class="subtitle">Выберите слой</p><div class="card">' +
       activeLayers().map(
         (l) =>
           '<button class="row" data-new-layer="' +
@@ -970,9 +1014,34 @@ function layerFields(c,l=layer(c.category)) {
     );
   return s+customForm(l,c);
 }
-function form(category, existing = null, request = null, draft = null) {
+function bindDraft(record,seed){
+ const f=$('#point-form'),model=editDraft,status=$('#draft-status');
+ const local=model.local=draftSession(state.user.uid,record,()=>({
+   c:collect(f,false),coords:f.elements.coords.value,confirmed:!!model.confirmed&&model.confirmed===f.elements.coords.value,
+   comment:f.elements.comment?.value??record?.comment??''
+ }), (text,error=false)=>{status.textContent=text;status.classList.toggle('danger',error)});
+ const change=e=>{if(e.target.name)local.change()};
+ f.addEventListener('input',change);
+ f.addEventListener('change',change);
+ f.addEventListener('keydown',e=>{
+   if(e.key==='Enter'&&e.target.tagName==='INPUT'&&e.target.name&&!e.isComposing)e.preventDefault();
+ });
+ $('#save-draft').onclick=()=>{
+   if(model.processing||model.sending)return notify('Подождите завершения операции');
+   local.change();
+   if(!local.flush())return notify(status.textContent);
+   close();notify('Сохранено в меню «Черновики»');
+ };
+ if(record)status.textContent='Личный черновик на этом устройстве';
+ else if(seed&&(seed.name||Number.isFinite(seed.lat))){local.change();local.flush()}
+}
+function flushDraft(){editDraft?.local?.flush()}
+window.addEventListener('pagehide',flushDraft);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flushDraft()});
+function form(category, existing = null, request = null, draft = null, record=null) {
   if (request ? !R().moderate : existing ? !R().edit : !R().add) return;
-  const c = existing ? structuredClone(existing.content) : blankContent(category, draft ? (Number.isFinite(draft.lat)?draft:null) : pos);
+  const canDraft=!existing&&!request;
+  const c = record ? structuredClone(record.c) : existing ? structuredClone(existing.content) : blankContent(category, draft ? (Number.isFinite(draft.lat)?draft:null) : pos);
   if(draft&&!existing){
    c.name=draft.name||'';
 
@@ -986,8 +1055,9 @@ function form(category, existing = null, request = null, draft = null) {
         ? R().publish
           ? 'Редактировать точку'
           : 'Предложить правку'
-        : 'Новая точка',
+        : record?'Черновик':'Новая точка',
     '<form id="point-form">' +
+      (canDraft?'<div class="draft-bar"><small role="status" id="draft-status">Автосохранение на устройстве</small><button type="button" class="ghost" id="save-draft">Сохранить черновик</button></div>':'')+
       field(
         'Название *',
         '<input name="name" maxlength="160" required placeholder="Название точки" value="' +
@@ -996,8 +1066,9 @@ function form(category, existing = null, request = null, draft = null) {
       ) +
       field(
         'Слой',
-        '<select name="category">' +
-          LAYERS.filter(l=>!l.archived||l.name===c.category).map(
+        '<select name="category" required>' +
+          (activeLayers().some(l=>l.name===c.category)||!canDraft?'':'<option value="" selected disabled>Выберите действующий слой</option>')+
+          LAYERS.filter(l=>!l.archived||!canDraft&&l.name===c.category).map(
             (l) =>
               '<option value="' +
               esc(l.name) +
@@ -1014,7 +1085,7 @@ function form(category, existing = null, request = null, draft = null) {
       '<section id="coord-panel">'+field(
         'Координаты *',
         '<input name="coords" required placeholder="52.2297, 21.0122" value="' +
-          esc(c.lat !== '' ? formatCoordinates(c) : '') +
+          esc(record?.coords??(c.lat !== '' ? formatCoordinates(c) : '')) +
           '">',
       ) +
       '<div id="coord-tools"><div class="split road-geo"><button type="button" class="ghost" data-action="formGps">◎ Моя позиция</button><button type="button" class="ghost" id="open-place">⌕ Найти место</button></div>'+
@@ -1032,7 +1103,7 @@ function form(category, existing = null, request = null, draft = null) {
         ? ''
         : field(
             'Комментарий к заявке',
-            '<textarea name="comment" rows="2" maxlength="4000" placeholder="Что изменилось и почему?"></textarea>',
+            '<textarea name="comment" rows="2" maxlength="4000" placeholder="Что изменилось и почему?">'+esc(record?.comment||'')+'</textarea>',
           )) +
       '<p class="tiny">' +
       (request
@@ -1041,7 +1112,7 @@ function form(category, existing = null, request = null, draft = null) {
           ? 'Изменение опубликуется непосредственно.'
           : 'Точка или правка появится после утверждения.') +
       '</p><button class="primary wide" type="submit">' +
-      (request ? 'Утвердить с правками' : R().publish ? 'Сохранить' : 'Отправить на проверку') +
+      (request ? 'Утвердить с правками' : R().publish ? (canDraft?'Опубликовать точку':'Сохранить') : 'Отправить на проверку') +
       '</button></form>',
   );
   editDraft = { existing, c, request };
@@ -1051,7 +1122,8 @@ function form(category, existing = null, request = null, draft = null) {
     $('#coord-tools').append(note);
   }
   $('#open-place').onclick=()=>{const box=$('#road-lookup');box.hidden=!box.hidden;if(!box.hidden)$('#road-query').focus()};
-  attachGallery();locateInForm();suggestForm();setupCoordinates(existing||request);
+  attachGallery();locateInForm();suggestForm();setupCoordinates(existing||request||record?.confirmed);
+  if(canDraft)bindDraft(record,draft);
 }
 function setupCoordinates(saved){
   const draft=editDraft,field=$('#point-form').elements.coords;
@@ -1070,7 +1142,7 @@ function setupCoordinates(saved){
     confirm.hidden=locked;
     $('#road-lookup').hidden=true;
     $('#road-options').replaceChildren();
-    draft.updateReset();
+    draft.updateReset();draft.local?.change();
     preview();
   }
   draft.updateReset=()=>{
@@ -1466,7 +1538,7 @@ function suggestForm(){
  if(btn)btn.onclick=()=>{
  const selected=[...box.querySelectorAll('input:checked')].map(i=>changes[i.value]);
  const next=applySuggestions(collect(f,false),selected);
- $('#layer-fields').innerHTML=layerFields(next);
+ $('#layer-fields').innerHTML=layerFields(next);editDraft.local?.change();
  suggestForm();
  };
 }
@@ -1814,6 +1886,7 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.disabled) return;
   const d = b.dataset;
+  if(d.resume||d.discard)return draftAction(d);
   if(d.action==='personalLayers'&&R().active)return personalLayers();
   if(tripAction(d,state,R(),copy,notify,esc))return;
   if(specialAction(d,b))return;
@@ -2119,7 +2192,7 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('input', (e) => {
   if(e.target.closest('#point-form')&&(e.target.name==='notes'||e.target.closest('#layer-fields')))suggestForm();
-  if(e.target.name==='coords'&&editDraft&&!editDraft.confirmed){editDraft.coordRev++;editDraft.updateReset();preview();}
+  if(e.target.name==='coords'&&editDraft&&!editDraft.confirmed){editDraft.coordRev++;editDraft.updateReset();editDraft.local?.change();preview();}
   if(['home-search','search','near-search'].includes(e.target.id))searchChanged(e.target.value);
   if (e.target.id === 'home-search') homeSearch(e.target.value);
   if (e.target.id === 'near-search') {
@@ -2158,12 +2231,21 @@ document.addEventListener('submit', (e) => {
       }, b);
       return;
     }
-    const existing=editDraft.existing,view=explorer;
+    const model=editDraft,existing=model.existing,view=explorer;
+    if(model.local&&!b)return;
     run(async () => {
       const c=collect(f);if(!duplicateOK(c,existing))return;
-      const res = await backend.savePoint(c, existing, new FormData(f).get('comment') || '');
+      if(model.local&&!activeLayers().some(l=>l.name===c.category))throw Error('Выберите действующий слой');
+      const comment=new FormData(f).get('comment')||'';
+      if(model.local){model.local.change();model.local.flush();model.sending=true;f.inert=true}
+      let res;
+      try{res=await backend.savePoint(c,existing,comment)}
+      finally{if(model.local){model.sending=false;f.inert=false}}
+      let cleanupFailed=false;
+      try{model.local?.finish(true)}catch{cleanupFailed=true}
       if(!f.isConnected)return;
       close();
+      if(cleanupFailed)return notify('Точка отправлена. Локальная копия осталась в черновиках. Не отправляйте её повторно.');
       if(res.status==='published'&&view&&view===explorer){
         if(!mapLayers().some(l=>l.name===c.category))return notify('Точка опубликована. Слой скрыт в «Моих слоях».');
         view.saved(res.id||existing?.id,c,!existing);
@@ -2377,7 +2459,7 @@ function preview(center=null) {
         if(rev!==seq||!el.isConnected||!editDraft||editDraft.confirmed)return;
         if (Math.abs(latlng.lng) > 180) return;
         dot.setLatLng(latlng).addTo(previewMap);
-        $('#point-form').elements.coords.value = formatCoordinates({lat:+latlng.lat.toFixed(7),lng:+latlng.lng.toFixed(7)});editDraft.coordRev++;editDraft.updateReset();$('#road-options').textContent='Координаты обновлены';
+        $('#point-form').elements.coords.value = formatCoordinates({lat:+latlng.lat.toFixed(7),lng:+latlng.lng.toFixed(7)});editDraft.coordRev++;editDraft.updateReset();editDraft.local?.change();$('#road-options').textContent='Координаты обновлены';
       });
     } catch (e) {
       fail(e);
@@ -2676,7 +2758,7 @@ function addFromMap(initial=''){
  if(!view||!R().add)return;
  const provider=geoapifyBrowserKey?'Geoapify':'Photon';
  modal('Добавить точку',
-  '<div id="map-add"><div class="split"><button type="button" class="primary" id="at-gps">◎ Моя позиция</button><button type="button" class="ghost" id="at-map">На карте</button></div>'+
+  draftsShortcut()+'<div id="map-add"><div class="split"><button type="button" class="primary" id="at-gps">◎ Моя позиция</button><button type="button" class="ghost" id="at-map">На карте</button></div>'+
   '<form id="address-search"><label for="destination">Место или координаты</label><div class="inline"><input id="destination" type="search" enterkeyhint="search" maxlength="200" required placeholder="Город или ориентир" value="'+esc(initial)+'"><button class="primary">Найти</button></div></form>'+
   '<p class="tiny">При нажатии «Найти» запрос передаётся в '+provider+'. Данные © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>.</p>'+
   '<div role="status" id="add-status"></div><div id="destinations"></div><button class="blue wide" id="empty-new">Заполнить вручную</button></div>');

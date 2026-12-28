@@ -1628,3 +1628,12 @@ dialog.viewer{margin:auto;padding:0;width:fit-content;background:#070c1e}
 #photo-editor .photo-pick input{width:100%;height:100%}
 #photo-editor #road-gallery button{max-width:80px}
 #road-gallery b{display:grid;place-items:center;width:25px;height:25px}
+.draft-bar{display:flex;align-items:center;gap:8px;justify-content:space-between;margin-bottom:8px;flex-wrap:wrap}
+.draft-bar small{flex:1 1 98px;color:var(--muted);font-size:12px;line-height:1.3}
+#dialog .draft-bar .ghost{min-height:42px;padding:8px 12px;color:var(--blue);font-size:14px;white-space:normal;background:var(--blueSoft)}
+.draft-item{margin:8px 0}
+.draft-item .row{padding-bottom:4px}
+.draft-item .fill{min-width:0;overflow-wrap:anywhere}
+.draft-item .fill small{display:block;color:var(--muted);font-size:13px;margin-top:3px}
+.draft-item .danger{display:block;margin-left:auto;padding:8px 14px;min-height:40px;font-size:13px}
+@media(max-width:350px){.draft-bar small{flex-basis:100%}.draft-bar .ghost{width:100%}}
