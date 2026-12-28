@@ -281,6 +281,82 @@ export function blankContent(category = 'Парковки', pos) {
     referenceRequired: 'unknown',
   };
 }
+export const ADDRESS_FIELDS = [
+  ['country','Страна'],['city','Город'],['street','Улица'],['house','Дом'],['postcode','Индекс'],['formatted','Адрес строкой']
+];
+const ADDRESS_LABELS = [...ADDRESS_FIELDS,['status','Статус адреса'],['source','Источник адреса']];
+const tidyAddress = v => String(v ?? '').replace(/[\r\n]/g,' ').trim().slice(0,350);
+export function splitAddressNote(notes) {
+  const raw = String(notes ?? ''), match = raw.match(/^Адрес \(MPoint\):\r?\n((?:[^\r\n]+\r?\n)+)\r?\n/);
+  if (!match) return { address: {}, note: raw };
+  const kv = {};
+  for (const line of match[1].trimEnd().split(/\r?\n/)) {
+    const pair = ADDRESS_LABELS.find(([,label]) => line.startsWith(label+': '));
+    if (!pair) return {address:{},note:raw};
+    kv[pair[0]]=tidyAddress(line.slice(pair[1].length+2));
+  }
+  return {address:kv,note:raw.slice(match[0].length)};
+}
+export function parseReadableAddress(raw) {
+  const clean=clearNoteMarkup(raw),lines=clean.split(/\r?\n/),start=lines.findIndex(x=>x.trim()==='Адрес (MPoint):');
+  if(start<0)return null;
+  const a={};let end=start+1;
+  for(;end<lines.length;end++){
+    const line=lines[end].trim(),pair=ADDRESS_LABELS.find(([,label])=>line.startsWith(label+': '));
+    if(!pair)break;
+    a[pair[0]]=tidyAddress(line.slice(pair[1].length+2));
+  }
+  if(!addressText(a))return null;
+  const notesStart=lines.findIndex((x,i)=>i>=end&&x.startsWith('Примечание:'));
+  let note=notesStart>=0?([lines[notesStart].slice('Примечание:'.length).trimStart(),...lines.slice(notesStart+1)].join('\n')):[...lines.slice(0,start),...lines.slice(end)].join('\n');
+  const photos=notePhotoURLs(raw);
+  if(photos.length)note=photos.map(u=>'<img src="'+u.replace(/[&"<>]/g,c=>({'&':'&amp;','"':'&quot;','<':'&lt;','>':'&gt;'}[c]))+'" /><br/>').join('')+note;
+  return {address:a,note};
+}
+export function addressText(a={}) {
+  return [a.country,a.city,[a.street,a.house].filter(Boolean).join(' '),a.postcode].filter(Boolean).join(', ') || a.formatted || '';
+}
+export function composeAddressNote(address,note) {
+  const a=Object.fromEntries(ADDRESS_LABELS.map(([key])=>[key,tidyAddress(address?.[key])]));
+  const raw=String(note??'');
+  if (!addressText(a)) return raw;
+  return 'Адрес (MPoint):\n'+ADDRESS_LABELS.filter(([key])=>a[key]).map(([key,label])=>label+': '+a[key]).join('\n')+'\n\n'+raw;
+}
+export function clearNoteMarkup(input) {
+  const raw=String(input??'');
+  if (!/<\/?(?:img|br|div|p|span|b|strong|a|html|body|script|style|table|li|ul|ol|font|hr)\b/i.test(raw)) return raw;
+  if (typeof document !== 'undefined') {
+    const t=document.createElement('template'); t.innerHTML=raw;
+    const out=[];
+    const block=new Set(['BR','P','DIV','LI','TR','HR','H1','H2','H3','BLOCKQUOTE']);
+    const skip=new Set(['SCRIPT','STYLE','IFRAME','OBJECT','EMBED','SVG','MATH','TEMPLATE','NOSCRIPT']);
+    function walk(node){
+      if(node.nodeType===3){out.push(node.nodeValue);return;}
+      if(node.nodeType!==1&&node.nodeType!==11)return;
+      if(skip.has(node.tagName)||node.tagName==='IMG')return;
+      if(block.has(node.tagName))out.push('\n');
+      for(const c of node.childNodes)walk(c);
+      if(block.has(node.tagName)&&node.tagName!=='BR')out.push('\n');
+    }
+    walk(t.content);
+    return out.join('').replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
+  }
+  return raw.replace(/<(script|style|iframe|object|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,'')
+    .replace(/<img\b[^>]*>/gi,'').replace(/<br\s*\/?\s*>|<\/?(?:p|div|li|tr|hr)\b[^>]*>/gi,'\n')
+    .replace(/<[^>]+>/g,'').replace(/&nbsp;/gi,' ').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&amp;/g,'&').replace(/\n{3,}/g,'\n\n').trim();
+}
+export function notePhotoURLs(input) {
+  if(typeof document==='undefined')return [];
+  const t=document.createElement('template'); t.innerHTML=String(input??'');
+  return [...new Set([...t.content.querySelectorAll('img[src]')].map(img=>{
+    try {
+      const u=new URL(img.getAttribute('src'));
+      if(u.protocol==='https:' && !u.username && !u.password &&
+        (u.hostname==='mymaps.usercontent.google.com'||u.hostname==='googleusercontent.com'||u.hostname.endsWith('.googleusercontent.com')))return u.href;
+    } catch {}
+    return '';
+  }).filter(Boolean))].slice(0,30);
+}
 export function filterPoints(
   points,
   { pos = null, radius = null, layer = '', query = '', facility = '' } = {},
@@ -297,7 +373,7 @@ export function filterPoints(
           norm(
             [
               c.name,
-              c.notes,
+              c.notes, addressText(splitAddressNote(c.notes).address),
               c.category,
               LAYERS.find((l) => l.name === c.category)?.title,
               c.lat,
@@ -330,7 +406,9 @@ export function description(c, { coordinates = false } = {}) {
     out.push(
       'Референс-номер: ' + { yes: 'нужен', no: 'не нужен', unknown: 'неизвестно' }[c.referenceRequired],
     );
-  if (c.notes) out.push('Примечание: ' + c.notes);
+  const {address,note}=splitAddressNote(c.notes);
+  if(addressText(address)) out.push(composeAddressNote(address,'').trim());
+  if (note) out.push('Примечание: ' + clearNoteMarkup(note));
   return out.join('\n');
 }
 export function diffContent(a, b) {
@@ -446,6 +524,11 @@ const serial = (p) =>
     source: p.source,
     lastEventId: p.lastEventId,
   });
+function kmlReadableDescription(c) {
+  const {note}=splitAddressNote(c.notes);
+  const photos=notePhotoURLs(note).map(u=>'<img src="'+xml(u)+'" height="200" /><br/>').join('');
+  return photos+xml(description(c,{coordinates:true})).replace(/\n/g,'<br/>');
+}
 export function makeKML(points) {
   return (
     '<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>MPoint — экспорт</name>' +
@@ -463,13 +546,11 @@ export function makeKML(points) {
               '"><name>' +
               xml(p.content.name) +
               '</name><description>' +
-              xml(
-                description(p.content, { coordinates: true }) +
-                  '\n\n[MAREX v2]\n' +
-                  JSON.stringify(p.content) +
-                  '\n[/MAREX v2]',
-              ) +
-              '</description><ExtendedData>' +
+              xml(kmlReadableDescription(p.content)) +
+              '</description>' +
+              (addressText(splitAddressNote(p.content.notes).address) ? '<address>'+xml(addressText(splitAddressNote(p.content.notes).address))+'</address>' : '')+
+              '<ExtendedData>' +
+              ext('mpoint.address',JSON.stringify(splitAddressNote(p.content.notes).address)) +
               ext('marex.v2', serial(p)) +
               ext('sourceId', p.source.id) +
               ext('sourceLayer', p.source.layer) +
@@ -594,6 +675,17 @@ export function parseKML(s, Parser = DOMParser, Serializer = XMLSerializer) {
       const parsed = safeJson(match[1], null);
       if (parsed && typeof parsed === 'object') c = { ...c, ...parsed, lat, lng };
     }
+    const existingAddress=splitAddressNote(c.notes).address;
+    if(!addressText(existingAddress)){
+      const readable=parseReadableAddress(c.notes);
+      if(readable)c.notes=composeAddressNote(readable.address,readable.note);
+      const supplied=safeJson(extData['mpoint.address'],{}),importedAddress=supplied&&typeof supplied==='object'?supplied:{};
+      if(!addressText(importedAddress)&&value(pm,'address').trim()) {
+        importedAddress.formatted=value(pm,'address').trim();
+        importedAddress.status='Требует проверки'; importedAddress.source='Импорт';
+      }
+      if(!readable&&addressText(importedAddress))c.notes=composeAddressNote(importedAddress,c.notes);
+    }
     rows.push({
       ...c,
       id: extData.id ?? '',
@@ -653,14 +745,17 @@ export function parseCSV(s) {
   const h = rows.shift()?.map((x) => x.trim()) ?? [];
   if (!['name', 'category', 'lat', 'lng'].every((x) => h.includes(x)))
     throw Error('CSV должен содержать name,category,lat,lng');
-  return rows.map((r) =>
-    Object.fromEntries(
+  return rows.map((r) => {const item=Object.fromEntries(
       h.map((k, i) => [
         k,
         ['facilityStatus', 'sourceMeta', 'legacy'].includes(k) ? safeJson(r[i]) : (r[i] ?? ''),
       ]),
-    ),
-  );
+    );
+    const a=Object.fromEntries(ADDRESS_FIELDS.map(([key])=>[key,item['address_'+key]||'']));
+    a.status=item.address_status||'Требует проверки';a.source=item.address_source||'Импорт';
+    if(!addressText(splitAddressNote(item.notes).address)&&addressText(a)) item.notes=composeAddressNote(a,item.notes);
+    return item;
+  });
 }
 export function parseImport(text, fileName) {
   if (fileName.endsWith('.kml')) return parseKML(text);

@@ -1,4 +1,5 @@
 import { firebaseConfig } from './firebase-config.js';
+import { geoapifyBrowserKey } from './geo-config.js?v=mpoint3';
 import {
   LAYERS,
   LAYER_NAMES,
@@ -29,7 +30,8 @@ import {
   parseImport,
   prepareImport,
   contentEquals,
-} from './core.js?v=mpoint2';
+  ADDRESS_FIELDS, splitAddressNote, composeAddressNote, addressText, clearNoteMarkup, notePhotoURLs,
+} from './core.js?v=mpoint3';
 const $ = (s) => document.querySelector(s),
   esc = (s) =>
     String(s ?? '').replace(
@@ -55,10 +57,13 @@ let backend,
   listLayer = '',
   query = '',
   facility = '',
-  nearMode = 'list',
+  nearMode = 'map',
+  nearView = null, nearSelected = null, nearSearchOpen = false, refitNear = true, mapSeq = 0, gpsSeq = 0, gpsBusy = false,
+  addressTimer, addressSeq = 0, addressDirty = false, addressLookupCoords = '', notePhotos = [],
+  addressBatch = null, addressBatchStop=false,
   map = null,
   mapLayer = null,
-  mapAllowed = false,
+  mapAllowed = true,
   modalPoint = null,
   editDraft = null,
   importDraft = null,
@@ -132,7 +137,7 @@ async function start() {
       renderLogin('Нет подключения к базе.');
       return;
     }
-    backend = await import('./firebase-backend.js?v=mpoint2');
+    backend = await import('./firebase-backend.js?v=mpoint3');
     await backend.connect((s) => {
       const old = state,
         oldRole = JSON.stringify(old.member),
@@ -141,15 +146,16 @@ async function start() {
       if (s.error && s.error !== old.error) notify(s.error);
       const change = old.user?.uid !== s.user?.uid || oldRole !== newRole;
       if (change) {
-        close();
+        close();clearTimeout(toastTimer);$('#toast').classList.remove('show');$('#toast').textContent='';
         trail = [];
         query = nearQuery = listLayer = nearLayer = '';
+        if (!R().active || old.user?.uid!==s.user?.uid){addressBatchStop=true;addressBatch=null;}
         if (!R().active) {
           disposeMap();
           skip = 0;
           $('#screen').replaceChildren();
           pos = null;
-          mapAllowed = false;
+          mapAllowed = true; nearMode='map'; nearView=null; nearSelected=null; gpsSeq++; gpsBusy=false; refitNear=true;
           page = 'home';
           bulkSelected.clear();
         }
@@ -179,7 +185,7 @@ function modal(title, body) {
   $('#dialog').scrollTop = 0;
 }
 function close() {
-  clearPreview();
+  clearPreview(); clearTimeout(addressTimer); addressSeq++; notePhotos=[]; addressBatchStop=true;
   if ($('#dialog').open) $('#dialog').close();
   $('#dialog-content').innerHTML = '';
   modalPoint = null;
@@ -204,14 +210,18 @@ function nav(p) {
   if (p === 'stats' && !R().stats) return;
   if (p === 'bulk' && !R().remove) return;
   close();
+  const enteringNear = page !== p && p === 'near';
   if (page !== p) {
+    if (page==='near'){gpsSeq++;gpsBusy=false;}
     if (p === 'home') trail = [];
     else trail.push(page);
     disposeMap();
     page = p;
+    if(enteringNear){nearMode='map';nearSelected=null;refitNear=true;nearView=null;mapAllowed=true;}
     scrollTo(0, 0);
   }
   render();
+  if(enteringNear)gps(false,true);
 }
 function row(icon, title, sub, navName, extra = '') {
   return (
@@ -259,12 +269,13 @@ function render() {
           ['admin', 'users', 'stats', 'moderation', 'transfer', 'bulk', 'mine'].includes(page)),
     );
   const out = $('#screen');
+  out.classList.toggle('near-screen',page==='near'&&nearMode==='map');
   if (page === 'home') out.innerHTML = home();
   else if (page === 'near') {
     disposeMap();
     out.innerHTML = nearby();
     renderResults('near');
-    if (nearMode === 'map' && mapAllowed) openMap();
+    if (nearMode === 'map') openMap();
   } else if (page === 'points') {
     disposeMap();
     out.innerHTML = allPoints();
@@ -336,38 +347,32 @@ const layerSelect = (kind, selected) =>
       '</option>',
   ).join('') +
   '</select>';
+function nearControls(){
+  return '<div class="near-filters"><div class="seg" aria-label="Режим просмотра"><button data-mode="map" class="'+(nearMode==='map'?'active':'')+'">Карта</button><button data-mode="list" class="'+(nearMode==='list'?'active':'')+'">Список</button></div>'+
+    layerSelect('near',nearLayer)+
+    '<select id="near-radius" aria-label="Радиус поиска">'+RADII.map(n=>'<option value="'+n+'" '+(n===radius?'selected':'')+'>'+n+' км</option>').join('')+'</select>'+
+    '<button class="near-search-btn" data-action="toggleNearSearch" aria-label="Поиск" title="Поиск"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="10.7" cy="10.7" r="6.5"/><path d="m16 16 5 5"/></svg></button></div>'+
+    '<div class="near-search-box" '+(!nearSearchOpen?'hidden':'')+'>'+searchBox('near-search',nearQuery)+'</div>';
+}
+const gpsIcon='<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/></svg>';
+function nearPosition(){
+  return '<button class="near-coords" data-action="manualCoords" aria-label="Ввести координаты"><small>Координаты · изменить</small><strong id="position">'+(pos?esc(pos.lat.toFixed(6)+', '+pos.lng.toFixed(6)):'Не определены')+'</strong></button>'+
+    '<button class="near-gps" data-action="gps" '+(gpsBusy?'disabled':'')+'>'+gpsIcon+'<span>'+(gpsBusy?'Определяем…':'Моя позиция')+'</span></button>';
+}
 function nearby() {
-  return (
-    '<h1>Что рядом?</h1><p class="subtitle">Расстояние по прямой, не по маршруту</p><div class="controls"><div class="card pad"><div class="request-head"><strong>Моё местоположение</strong>' +
-    (pos ? '<span class="badge positive">✓ Выбрано</span>' : '') +
-    '</div><p class="tiny" id="position">' +
-    (pos ? esc(formatCoordinates(pos)) : 'Координаты только по запросу; не отправляются в общую базу.') +
-    '</p><div class="inline"><button class="primary" data-action="gps">⌖ Моя позиция</button><button class="ghost" data-action="manualCoords">Координаты</button>' +
-    (pos ? '<button class="ghost" data-action="clearPos">Сброс</button>' : '') +
-    '</div></div><div class="seg" aria-label="Радиус">' +
-    RADII.map(
-      (n) =>
-        '<button data-radius="' +
-        n +
-        '" ' +
-        (n === radius ? 'class="active" aria-pressed="true"' : 'aria-pressed="false"') +
-        '>' +
-        n +
-        ' км</button>',
-    ).join('') +
-    '</div>' +
-    searchBox('near-search', nearQuery) +
-    layerSelect('near', nearLayer) +
-    '<div class="seg"><button data-mode="list" class="' +
-    (nearMode === 'list' ? 'active' : '') +
-    '">☷ Список</button><button data-mode="map" class="' +
-    (nearMode === 'map' ? 'active' : '') +
-    '">⌖ Карта</button></div></div><div id="near-map" ' +
-    (nearMode === 'map' ? '' : 'hidden') +
-    '><div id="map" class="map-box"><div class="placeholder"><h2>Карта OpenStreetMap</h2><p>Плитки внешней карты раскрывают район просмотра. Названия и заметки не передаются. Поиск списком доступен без карты.</p><button class="primary" data-action="openMap">Открыть карту</button></div></div><p class="tiny">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> · без грузовой маршрутизации.</p></div><div id="result-count" class="result-count"></div><div id="result-list" ' +
-    (nearMode === 'map' ? 'hidden' : '') +
-    '></div>'
-  );
+  const title='<div class="near-heading"><h1>Что рядом?</h1><span>По прямой</span></div>';
+  if(nearMode==='map')return '<section id="near-shell" class="near-shell"><div id="map" class="map-box near-map"><div class="placeholder"><h2>Загружаем карту…</h2><p>Если карты нет, доступен список точек.</p></div></div><div class="near-top">'+title+nearControls()+'<div id="result-count" class="result-count near-count"></div></div><div class="near-bottom"><div class="near-position">'+nearPosition()+'</div><div id="near-selected" hidden></div></div><div id="result-list" hidden></div></section>';
+  return '<section class="near-list">'+title+nearControls()+'<div class="card pad near-position">'+nearPosition()+'</div><div id="result-count" class="result-count"></div><div id="result-list"></div></section>';
+}
+function renderNearSelected(items=results('near')){
+  const el=$('#near-selected');if(!el)return;
+  const item=items.find(({p})=>p.id===nearSelected);
+  if(!item){nearSelected=null;el.hidden=true;el.innerHTML='';return;}
+  const {p,d}=item,c=p.content,l=layer(c.category),{address,note}=splitAddressNote(c.notes);
+  const city=address.city||addressText(address),snippet=clearNoteMarkup(note).slice(0,115);
+  el.hidden=false;
+  el.innerHTML='<div class="near-card"><div class="near-card-head"><span class="layer-icon" style="background:'+l.color+'">'+l.icon+'</span><div class="fill"><strong>'+esc(c.name)+'</strong><small>'+esc([city||titleOf(c.category),fmtDist(d)].filter(Boolean).join(' · '))+'</small></div><button class="modal-close" data-action="closeNearPoint" aria-label="Закрыть карточку">×</button></div>'+
+  (snippet?'<div class="near-card-note">'+esc(snippet)+'</div>':'')+'<div class="split"><button class="ghost" data-point="'+esc(p.id)+'">Описание ›</button><a class="primary" rel="noopener noreferrer" target="_blank" href="https://www.google.com/maps/dir/?api=1&amp;destination='+encodeURIComponent(c.lat+','+c.lng)+'">Маршрут</a></div></div>';
 }
 function allPoints() {
   return (
@@ -375,7 +380,7 @@ function allPoints() {
     esc(listLayer ? titleOf(listLayer) : 'Все точки') +
     '</h1>' +
     (R().add ? '<button class="primary" data-nav="add">＋</button>' : '') +
-    '</div><p class="subtitle">Поиск по названию и примечаниям</p><div class="controls"><input type="search" id="search" placeholder="Поиск по точкам" value="' +
+    '</div><p class="subtitle">Поиск по названию, городу, адресу и примечаниям</p><div class="controls"><input type="search" id="search" placeholder="Поиск по точкам" value="' +
     esc(query) +
     '" aria-label="Поиск по точкам">' +
     layerSelect('points', listLayer) +
@@ -435,7 +440,7 @@ function pointRow(p, d, bulk = false) {
     '</span><span class="fill"><strong>' +
     esc(c.name) +
     '</strong><small>' +
-    esc(titleOf(c.category) + (fac ? ' · ' + fac : '')) +
+    esc([titleOf(c.category),splitAddressNote(c.notes).address.city,fac].filter(Boolean).join(' · ')) +
     '</small></span>' +
     (bulk
       ? '<span class="badge">' + (bulkSelected.has(p.id) ? '✓' : 'Выбрать') + '</span>'
@@ -452,6 +457,9 @@ function renderResults(kind) {
   if (!el || !count) return;
   count.textContent =
     kind === 'near' && !pos ? 'Сначала выберите местоположение' : 'Найдено: ' + items.length;
+  if (kind === 'near' && nearMode==='map'){
+    el.hidden=true; if(map)redrawMap(items);renderNearSelected(items);return;
+  }
   if (kind === 'points' && listMode === 'map') {
     el.hidden = true;
     if (map) redrawMap(items);
@@ -466,34 +474,25 @@ function renderResults(kind) {
       '</div>';
   if (kind === 'near' && map) redrawMap(items);
 }
-async function gps(forForm = false) {
-  if (!navigator.geolocation) {
-    notify('Геолокация недоступна. Введите координаты вручную.');
-    return;
-  }
-  notify('Определяем местоположение…');
-  navigator.geolocation.getCurrentPosition(
-    (p) => {
-      const v = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6) };
-      if (forForm) {
-        if (!$('#point-form')) return;
-        $('#point-form').elements.coords.value = formatCoordinates(v);
-        preview();
-      } else {
-        pos = v;
-        if (page !== 'near') nav('near');
-        else render();
-      }
-      notify('Координаты определены');
-    },
-    (e) =>
-      notify(
-        e.code === 1
-          ? 'Доступ к GPS запрещён. Введите координаты вручную.'
-          : 'Не удалось определить GPS. Введите координаты вручную.',
-      ),
-    { enableHighAccuracy: true, timeout: 14000, maximumAge: 15000 },
-  );
+async function gps(forForm = false, automatic=false) {
+  if (!navigator.geolocation){notify('Геолокация недоступна. Введите координаты вручную.');return;}
+  if(!forForm&&gpsBusy)return;
+  const formEl=forForm?$('#point-form'):null,rev=forForm?null:++gpsSeq;
+  if(!forForm){gpsBusy=true;const b=$('.near-gps');if(b){b.disabled=true;b.querySelector('span').textContent='Определяем…';}}
+  if(!automatic)notify('Определяем местоположение…');
+  const current=()=>forForm?!!formEl&&formEl.isConnected:rev===gpsSeq&&page==='near'&&R().active;
+  const restore=()=>{if(!forForm&&rev===gpsSeq){gpsBusy=false;const b=$('.near-gps');if(b){b.disabled=false;b.querySelector('span').textContent='Моя позиция';}}};
+  navigator.geolocation.getCurrentPosition(p=>{
+    if(!current()){restore();return;}
+    restore();
+    const v={lat:+p.coords.latitude.toFixed(6),lng:+p.coords.longitude.toFixed(6)};
+    if(forForm){formEl.elements.coords.value=formatCoordinates(v);preview();scheduleAddressLookup();}
+    else{pos=v;refitNear=true;nearSelected=null;render();}
+    if(!automatic)notify('Координаты определены');
+  },e=>{
+    if(!current()){restore();return;}restore();
+    notify(e.code===1?'Доступ к GPS запрещён. Введите координаты вручную.':'Не удалось определить GPS. Введите координаты вручную.');
+  },{enableHighAccuracy:true,timeout:14000,maximumAge:15000});
 }
 function manualCoords() {
   modal(
@@ -504,8 +503,10 @@ function manualCoords() {
   );
 }
 function disposeMap() {
+  mapSeq++;
   if (map) {
-    map.remove();
+    if(page==='near' && nearMode==='map' && map.getCenter){nearView={center:map.getCenter(),zoom:map.getZoom()};}
+    map.stop();map.remove();
     map = null;
     mapLayer = null;
   }
@@ -531,35 +532,23 @@ function loadLeaflet() {
   return leafletPromise;
 }
 async function openMap() {
-  if (page !== 'near' || nearMode !== 'map') return;
-  mapAllowed = true;
-  if (!pos) {
-    notify('Сначала выберите позицию');
-    return;
-  }
-  try {
+  if(page!=='near'||nearMode!=='map')return;
+  const rev=++mapSeq,el=$('#map');
+  try{
     await loadLeaflet();
-    if (page !== 'near' || nearMode !== 'map' || !pos || !R().active) return;
-    const mapEl = $('#map');
-    if (!mapEl) return;
-    mapEl.innerHTML = '';
-    map = L.map(mapEl, { maxZoom: 19, zoomControl: true }).setView([pos.lat, pos.lng], 10);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-      detectRetina: false,
-      updateWhenIdle: true,
-    })
-      .addTo(map)
-      .on('tileerror', () => notify('Картографические плитки недоступны. Список остаётся доступен.'));
-    mapLayer = L.layerGroup().addTo(map);
+    if(rev!==mapSeq||!el?.isConnected||page!=='near'||nearMode!=='map'||!R().active)return;
+    if(map)return;
+    el.innerHTML='';
+    const start=pos?[pos.lat,pos.lng]:[52,18];
+    map=L.map(el,{maxZoom:19,zoomControl:false,zoomAnimation:false,fadeAnimation:false,markerZoomAnimation:false}).setView(start,pos?10:5);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',detectRetina:false,updateWhenIdle:true}).addTo(map).once('tileerror',()=>notify('Карта недоступна. Список остаётся доступен.'));
+    mapLayer=L.layerGroup().addTo(map);
     redrawMap(results('near'));
-    const circle = L.circle([pos.lat, pos.lng], { radius: radius * 1000 });
-    map.fitBounds(circle.getBounds(), { padding: [10, 10], maxZoom: 14 });
-  } catch (e) {
-    mapAllowed = false;
-    fail(e);
-  }
+    if(pos&&refitNear){map.fitBounds(mapLayer.getLayers().find(x=>x instanceof L.Circle).getBounds(),{paddingTopLeft:[14,128],paddingBottomRight:[14,106],maxZoom:14,animate:false});refitNear=false;}
+    else if(nearView&&!refitNear)map.setView(nearView.center,nearView.zoom,{animate:false});
+    map.on('click',()=>{nearSelected=null;renderNearSelected();});
+    requestAnimationFrame(()=>{if(rev===mapSeq&&map)map.invalidateSize();});
+  }catch(e){if(rev===mapSeq){el.innerHTML='<div class="placeholder"><h2>Карта недоступна</h2><p>Можно перейти в список.</p></div>';fail(e);}}
 }
 function redrawMap(items) {
   if (!mapLayer) return;
@@ -570,7 +559,7 @@ function redrawMap(items) {
         items.map(({ p }) => [p.content.lat, p.content.lng]),
         { padding: [24, 24], maxZoom: 16 },
       );
-  } else {
+  } else if(pos) {
     L.circle([pos.lat, pos.lng], {
       radius: radius * 1000,
       color: '#1263e9',
@@ -578,7 +567,7 @@ function redrawMap(items) {
       weight: 1,
     }).addTo(mapLayer);
     L.circleMarker([pos.lat, pos.lng], {
-      radius: 6,
+      radius: 10,
       color: '#fff',
       fillColor: '#1263e9',
       fillOpacity: 1,
@@ -586,20 +575,17 @@ function redrawMap(items) {
     })
       .bindTooltip('Ваша позиция')
       .addTo(mapLayer);
+    L.circleMarker([pos.lat,pos.lng],{radius:3,color:'#fff',fillColor:'#fff',fillOpacity:1,weight:1,interactive:false}).addTo(mapLayer);
   }
-  for (const { p, d } of items) {
-    const l = layer(p.content.category),
-      marker = L.circleMarker([p.content.lat, p.content.lng], {
-        radius: 7,
-        color: l.color,
-        fillOpacity: 0.9,
-        weight: 2,
-      }).addTo(mapLayer),
-      button = document.createElement('button');
-    button.textContent = p.content.name + (d == null ? '' : ' · ' + fmtDist(d));
-    button.addEventListener('click', () => details(p.id));
-    marker.bindTooltip(button);
-    marker.on('click', () => details(p.id));
+  const groups=new Map();
+  for(const item of items){const c=item.p.content,k=c.lat.toFixed(7)+','+c.lng.toFixed(7);const v=groups.get(k)||[];v.push(item);groups.set(k,v);}
+  for (const group of groups.values()) {
+    const {p,d}=group[0],l=layer(p.content.category),multi=group.length>1;
+    const icon=L.divIcon({className:'mp-map-pin',html:'<span style="background:'+(multi?'#1263e9':l.color)+'">'+esc(multi?String(group.length):l.icon)+'</span>',iconSize:[32,36],iconAnchor:[16,34]});
+    const marker=L.marker([p.content.lat,p.content.lng],{icon,title:multi?group.length+' точек':p.content.name,keyboard:true,bubblingMouseEvents:false}).addTo(mapLayer);
+    const title=document.createElement('span');title.textContent=multi?group.length+' точек в этом месте':p.content.name+(d==null?'':' · '+fmtDist(d));
+    marker.bindTooltip(title);
+    marker.on('click',()=>{if(multi){modal('Точки в этом месте','<div class="card">'+group.map(({p,d})=>pointRow(p,d)).join('')+'</div>');return;}if(page==='near'&&nearMode==='map'){nearSelected=p.id;renderNearSelected();}else details(p.id);});
   }
 }
 function newLayer() {
@@ -645,7 +631,8 @@ function details(id) {
       'Референс-номер',
       { yes: 'Нужен', no: 'Не нужен', unknown: 'Неизвестно' }[c.referenceRequired],
     );
-  const d = pos ? distance(pos, c) : null;
+  const d = pos ? distance(pos, c) : null, parsed=splitAddressNote(c.notes), a=parsed.address;
+  const photos=notePhotoURLs(parsed.note);
   modal(
     'Карточка точки',
     '<div class="detail-head"><span class="layer-icon" style="background:' +
@@ -659,11 +646,14 @@ function details(id) {
       (d !== null ? ' · ' + fmtDist(d) : '') +
       '</small></div></div><button class="blue" data-action="copyCoords">' +
       esc(formatCoordinates(c)) +
-      ' ⧉</button>' +
+      ' ⧉</button><div class="card pad detail-address"><strong>Адрес</strong><p>'+esc(addressText(a)||'Адрес не указан')+'</p>'+
+      (a.status?'<small>'+esc(a.status)+'</small>':'')+'</div><a class="primary wide detail-route" rel="noopener noreferrer" target="_blank" href="https://www.google.com/maps/dir/?api=1&amp;destination='+encodeURIComponent(c.lat+','+c.lng)+'">Построить маршрут в Google Maps</a>'+
       (rows ? '<div class="card pad">' + rows + '</div>' : '') +
       '<div class="section-title">Примечание</div><div class="card pad list-note">' +
-      esc(c.notes || 'Нет примечания') +
-      '</div><div class="section-title">Информация</div><div class="card pad">' +
+      esc(clearNoteMarkup(parsed.note) || 'Нет текстового примечания') +
+      '</div>'+
+      (photos.length?'<div class="section-title">Фото из исходной карты</div><div class="card pad"><button class="ghost wide" data-action="showNotePhotos">Показать фото ('+photos.length+')</button><div id="note-photos"></div><small>Фото открываются из Google My Maps, доступ зависит от исходных разрешений.</small></div>':'')+
+      '<div class="section-title">Информация</div><div class="card pad">' +
       labelData('Добавил', p.imported ? p.source.meta?.originalAuthor || 'Импорт' : p.authorName) +
       labelData(
         'Создано',
@@ -671,9 +661,7 @@ function details(id) {
       ) +
       labelData('Обновлено', fmtDate(p.updatedAt)) +
       labelData('Версия', String(p.version)) +
-      '</div><div class="stack" style="margin-top:11px"><a class="primary" rel="noopener noreferrer" target="_blank" href="https://www.google.com/maps/dir/?api=1&amp;destination=' +
-      encodeURIComponent(c.lat + ',' + c.lng) +
-      '">Маршрут в Google Maps ↗</a><div class="split"><button class="ghost" data-action="copyCoords">Координаты</button><button class="ghost" data-action="copyDescription">Описание</button></div><button class="secondary wide" data-action="share">Поделиться карточкой</button><div class="split"><button class="ghost" data-action="sharePos">Отправить координаты</button><button class="ghost" data-action="shareNote">Отправить описание</button></div><button class="ghost wide" data-history="' +
+      '</div><div class="stack" style="margin-top:11px"><div class="split"><button class="ghost" data-action="copyCoords">Координаты</button><button class="ghost" data-action="copyDescription">Описание</button></div><button class="secondary wide" data-action="share">Поделиться карточкой</button><div class="split"><button class="ghost" data-action="sharePos">Отправить координаты</button><button class="ghost" data-action="shareNote">Отправить описание</button></div><button class="ghost wide" data-history="' +
       esc(p.id) +
       '">История изменений</button>' +
       (R().edit
@@ -688,7 +676,7 @@ function details(id) {
         : '') +
       '</div>',
   );
-  modalPoint = p;
+  modalPoint = p; notePhotos=photos;
   if (!R().copy)
     document.querySelectorAll('#dialog [data-action^=copy]').forEach((x) => {
       if (x.dataset.action === 'copyCoords' && x.classList.contains('blue')) {
@@ -783,6 +771,7 @@ function layerFields(c) {
 function form(category, existing = null, request = null) {
   if (request ? !R().moderate : existing ? !R().edit : !R().add) return;
   const c = existing ? structuredClone(existing.content) : blankContent(category, pos);
+  const parsed=splitAddressNote(c.notes);
   editDraft = { existing, c, request };
   modal(
     request
@@ -822,13 +811,13 @@ function form(category, existing = null, request = null) {
           esc(c.lat !== '' ? formatCoordinates(c) : '') +
           '">',
       ) +
-      '<button type="button" class="ghost wide" data-action="formGps">⌖ Текущая позиция</button><div id="preview" hidden></div><div id="layer-fields">' +
+      '<button type="button" class="ghost wide" data-action="formGps">⌖ Текущая позиция</button><div id="preview" hidden></div>'+addressForm(parsed.address)+'<div id="layer-fields">' +
       layerFields(c) +
       '</div>' +
       field(
         'Примечание',
         '<textarea name="notes" rows="7" placeholder="Полезные подробности, без паролей и личных данных.">' +
-          esc(c.notes) +
+          esc(parsed.note) +
           '</textarea>',
       ) +
       (request || R().publish
@@ -848,7 +837,79 @@ function form(category, existing = null, request = null) {
       '</button></form>',
   );
   editDraft = { existing, c, request };
-  preview();
+  addressDirty=false;addressLookupCoords=addressText(parsed.address)&&c.lat!==''?formatCoordinates(c):'';
+  preview();if(!addressText(parsed.address))scheduleAddressLookup();
+}
+function addressForm(a={}){
+  return '<div class="card pad address-form"><div class="request-head"><strong>Адрес</strong><span id="address-status" class="badge">'+esc(a.status||'Не определён')+'</span></div><p class="tiny">Проверьте адрес склада или въезда. Маршрут всегда по координатам.</p>'+
+    ADDRESS_FIELDS.map(([key,label])=>field(label,'<input name="addr_'+key+'" maxlength="350" value="'+esc(a[key]||'')+'" placeholder="'+esc(label)+'">')).join('')+
+    '<input type="hidden" name="addr_source" value="'+esc(a.source||'')+'"><input type="hidden" name="addr_status" value="'+esc(a.status||'')+'">'+
+    '<div class="split"><button type="button" class="ghost" data-action="lookupAddress">Найти адрес</button><button type="button" class="primary" data-action="confirmAddress">Подтвердить</button></div><p id="geo-message" class="tiny">'+(geoapifyBrowserKey?'Предложение адреса по координатам через Geoapify (данные OpenStreetMap).':'Автопоиск адреса пока не подключён; можно ввести вручную.')+'</p>'+(geoapifyBrowserKey?'<small>Powered by <a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">Geoapify</a> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a></small>':'')+'</div>';
+}
+function formAddress(form){
+  return Object.fromEntries(ADDRESS_FIELDS.map(([key])=>[key,form.elements['addr_'+key]?.value||'']));
+}
+function collectAddress(form,d){
+  const a=formAddress(form);
+  a.status=d.get('addr_status')||'Требует проверки';a.source=d.get('addr_source')||'Вручную';
+  try{if(addressLookupCoords!==formatCoordinates(parseCoordinates(d.get('coords')))&&a.status==='Подтверждён')a.status='Требует проверки';}catch{a.status='Требует проверки';}
+  return a;
+}
+function setAddressStatus(form,status){
+  form.elements.addr_status.value=status;const el=$('#address-status');if(el)el.textContent=status;
+}
+const geocache=new Map();let geoLast=0,geoQueue=Promise.resolve();
+async function geocodePoint(p){
+  if(!geoapifyBrowserKey)throw Error('Сервис автоматического адреса пока не подключён.');
+  const key=formatCoordinates(p);
+  if(geocache.has(key))return geocache.get(key);
+  // One request at a time in this browser, no request on map pan or searching.
+  const call=geoQueue.catch(()=>{}).then(async()=>{
+    if(geocache.has(key))return geocache.get(key);
+    const wait=Math.max(0,1100-(Date.now()-geoLast));if(wait)await new Promise(r=>setTimeout(r,wait));
+    // Local soft cap well below the project's free daily quota; no paid fallback.
+    const quotaKey='mpoint-geoapify-quota-v1',day=new Date().toISOString().slice(0,10);
+    try{const before=JSON.parse(localStorage.getItem(quotaKey)||'{}'),n=before.day===day?Number(before.n||0):0;
+      if(n>=2400)throw Error('Дневной лимит адресного сервиса. Попробуйте завтра.');
+      localStorage.setItem(quotaKey,JSON.stringify({day,n:n+1}));
+    }catch(e){if(e.message?.includes('Дневной лимит'))throw e;}
+    geoLast=Date.now();
+    const u=new URL('https://api.geoapify.com/v1/geocode/reverse');
+    u.search=new URLSearchParams({lat:p.lat,lon:p.lng,format:'json',apiKey:geoapifyBrowserKey,limit:'1'}).toString();
+    const response=await fetch(u,{signal:AbortSignal.timeout(14000),referrerPolicy:'strict-origin-when-cross-origin'});
+    if(response.status===429)throw Error('Лимит адресного сервиса. Попробуйте позже.');
+    if(!response.ok)throw Error('Адресный сервис недоступен ('+response.status+').');
+    const x=(await response.json()).results?.[0];
+    if(!x)throw Error('Адрес не найден.');
+    const a={country:x.country||'',city:x.city||x.town||x.village||x.municipality||'',street:x.street||'',house:x.housenumber||'',postcode:x.postcode||'',formatted:x.formatted||'',source:'Geoapify',status:'Требует проверки'};
+    if(!addressText(a))throw Error('Адрес не найден.');
+    geocache.set(key,a);return a;
+  });
+  geoQueue=call.catch(()=>{});return call;
+}
+async function requestFormAddress(force=false){
+  const form=$('#point-form');if(!form||!editDraft)return;
+  let p;try{p=parseCoordinates(form.elements.coords.value);}catch(e){if(force)notify(e.message);return;}
+  const key=formatCoordinates(p),msg=$('#geo-message'),rev=++addressSeq;
+  if(!force&&(addressDirty||key===addressLookupCoords))return;
+  if(!geoapifyBrowserKey){if(force)notify('Автоматическое определение адреса не подключено. Введите адрес вручную.');return;}
+  if(msg)msg.textContent='Определяем предполагаемый адрес…';
+  try{
+    const a=await geocodePoint(p);
+    if(rev!==addressSeq||!form.isConnected||formatCoordinates(parseCoordinates(form.elements.coords.value))!==key)return;
+    for(const [k] of ADDRESS_FIELDS)form.elements['addr_'+k].value=a[k]||'';
+    form.elements.addr_source.value='Geoapify';addressLookupCoords=key;addressDirty=false;setAddressStatus(form,'Предложен');
+    if(msg)msg.textContent='Проверьте адрес и нажмите «Подтвердить».';
+  }catch(e){if(rev===addressSeq&&form.isConnected&&msg)msg.textContent=e.message+' Можно указать вручную.';}
+}
+function scheduleAddressLookup(){
+  clearTimeout(addressTimer);addressSeq++;
+  const f=$('#point-form');if(!f)return;
+  try{
+    const key=formatCoordinates(parseCoordinates(f.elements.coords.value));
+    if(addressLookupCoords&&key!==addressLookupCoords&&addressText(formAddress(f)))setAddressStatus(f,'Требует проверки');
+    if(geoapifyBrowserKey)addressTimer=setTimeout(()=>requestFormAddress(),600);
+  }catch{if(addressText(formAddress(f)))setAddressStatus(f,'Требует проверки');}
 }
 function collect(form, validate = true) {
   const d = new FormData(form),
@@ -857,7 +918,7 @@ function collect(form, validate = true) {
       ...prev,
       name: d.get('name'),
       category: d.get('category'),
-      notes: d.get('notes'),
+      notes: composeAddressNote(collectAddress(form,d),d.get('notes')),
       parkingFeeMode: d.get('parkingFeeMode') ?? 'Неизвестно',
       parkingAmount: d.get('parkingAmount') ?? '',
       parkingCurrency: d.get('parkingCurrency') ?? 'EUR',
@@ -1189,6 +1250,7 @@ function transfer() {
     rowAction('↓', 'Экспорт KML', 'Слои, координаты и поля', 'exportKml') +
     rowAction('↓', 'Резервная копия JSON', 'Точки, метаданные, записи без координат', 'exportJson') +
     rowAction('↑', 'Импорт файла', 'KML / KMZ / JSON / CSV · сначала предпросмотр', 'importFile') +
+    (R().owner?rowAction('⌖','Адреса существующих точек','Предпросмотр, затем подтверждение','addressBatch'):'')+
     '</div><div class="section-title">Обновить Google My Maps</div><div class="card pad">' +
     layerSelect('csv', LAYERS[0].name) +
     '<button class="primary wide" data-action="csv">Скачать слой CSV</button><p class="tiny">В My Maps выберите тот же слой → Повторный импорт → Заменить все объекты. Содержимое слоя на карте будет заменено данными MPoint.</p></div><p class="note">Повторный импорт не создаёт дубликаты. Конфликты не перезаписываются. Перед передачей файла проверьте примечания на личные данные и пароли.</p><p class="tiny">Точек: ' +
@@ -1302,6 +1364,62 @@ function download(data, name, type) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(u), 60000);
+}
+function addressBatchDialog(){
+  if(!R().owner)return;
+  const missing=state.points.filter(p=>!addressText(splitAddressNote(p.content.notes).address));
+  if(!addressBatch||addressBatch.uid!==state.user?.uid)addressBatch={uid:state.user?.uid,proposals:[],errors:[],done:0,total:0};
+  const b=addressBatch;
+  modal('Адреса существующих точек',
+    '<div class="card pad"><strong>Без сохранённого адреса: '+missing.length+'</strong><p>Передаются только координаты в Geoapify. Найденные адреса будут помечены «Требует проверки».</p>'+
+    '<p class="tiny">Не меняются координаты, имя, исходные заметки и автор. Перед сохранением обязательно скачайте резервную копию.</p>'+
+    (geoapifyBrowserKey?'':'<p class="note">Geoapify пока не подключён.</p>')+
+    '<div class="field"><label>Размер пакета</label><select id="geo-batch-size"><option value="50">50 точек</option><option value="200">200 точек</option><option value="1500">Все (до 1500)</option></select></div>'+
+    '<button class="primary wide" data-action="prepareAddressBatch" '+(!geoapifyBrowserKey||!missing.length?'disabled':'')+'>Подготовить адреса</button><button class="ghost wide" data-action="stopAddressBatch">Остановить</button>'+
+    '<p id="geo-batch-progress" class="tiny"></p></div><div id="geo-batch-results"></div>');
+  renderAddressBatch();
+}
+function renderAddressBatch(){
+  const b=addressBatch,el=$('#geo-batch-results');if(!b||!el)return;
+  const progress=$('#geo-batch-progress');if(progress)progress.textContent='Обработано: '+b.done+' / '+b.total+' · результатов: '+b.proposals.length+' · ошибок: '+b.errors.length;
+  el.innerHTML=b.proposals.length?'<div class="card pad"><strong>Предложения ('+b.proposals.length+')</strong><p>Первые 10 из подготовленных адресов. Все значения можно скачать в JSON для проверки.</p>'+
+    b.proposals.slice(0,10).map(({p,a})=>labelData(p.content.name,addressText(a))).join('')+
+    '<button class="ghost wide" data-action="downloadAddressBatch">Скачать предложения JSON</button><button class="primary wide" data-action="applyAddressBatch">Добавить '+b.proposals.length+' адресов после проверки</button></div>':'';
+}
+async function prepareAddressBatch(button){
+  if(!R().owner||!geoapifyBrowserKey||!addressBatch||addressBatch.uid!==state.user?.uid)return;
+  const b=addressBatch,seen=new Set(b.proposals.map(x=>x.p.id)),limit=Number($('#geo-batch-size')?.value)||50;
+  const candidates=state.points.filter(p=>!seen.has(p.id)&&!addressText(splitAddressNote(p.content.notes).address)).slice(0,Math.min(limit,1500));
+  b.done=0;b.total=candidates.length;b.errors=[];addressBatchStop=false;
+  await run(async()=>{
+    for(const p of candidates){
+      if(addressBatchStop||b!==addressBatch||b.uid!==state.user?.uid||!R().owner)break;
+      try{const a=await geocodePoint(p.content);if(b!==addressBatch||b.uid!==state.user?.uid||!R().owner)break;b.proposals.push({p,a:{...a,status:'Требует проверки'}});}
+      catch(e){b.errors.push({id:p.id,error:e.message});if(/лимит адресного|недоступен \(40[13]\)/i.test(e.message))break;}
+      b.done++;renderAddressBatch();
+    }
+    notify('Подготовлено адресов: '+b.proposals.length+'; исходная база не изменена.');
+  },button);
+}
+async function applyAddressBatch(button){
+  const b=addressBatch;
+  if(!R().owner||!b||b.uid!==state.user?.uid||!b.proposals.length)return;
+  if(!confirm('Сохранить '+b.proposals.length+' предложенных адресов в существующих точках? Они будут помечены непроверенными. Скачайте резервную копию заранее.'))return;
+  addressBatchStop=false;
+  await run(async()=>{
+    const remaining=[];let added=0,skipped=0;
+    for(const x of b.proposals){
+      if(b!==addressBatch||b.uid!==state.user?.uid||!R().owner||addressBatchStop){remaining.push(x);continue;}
+      const p=state.points.find(y=>y.id===x.p.id);
+      if(!p||p.version!==x.p.version||addressText(splitAddressNote(p.content.notes).address)){skipped++;continue;}
+      try{
+        await backend.savePoint({...p.content,notes:composeAddressNote(x.a,p.content.notes)},p,'Адрес получен из Geoapify');
+        added++;
+      }catch{remaining.push(x);skipped++;}
+      const el=$('#geo-batch-progress');if(el)el.textContent='Добавлено: '+added+'; пропущено: '+skipped;
+    }
+    b.proposals=remaining;renderAddressBatch();notify('Добавлено адресов: '+added+'; пропущено: '+skipped);
+  },button);
 }
 async function copy(s) {
   try {
@@ -1445,12 +1563,13 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.radius) {
-    radius = +d.radius;
+    radius = +d.radius;refitNear=true;nearSelected=null;
     render();
     return;
   }
   if (d.mode) {
-    nearMode = d.mode;
+    if(page==='near'&&nearMode==='map'&&map?.getCenter){nearView={center:map.getCenter(),zoom:map.getZoom()};}
+    nearMode = d.mode;nearSelected=null;
     render();
     return;
   }
@@ -1526,9 +1645,11 @@ document.addEventListener('click', (e) => {
   if (!a) return;
   if (a === 'back') {
     const target = trail.pop() || 'home';
-    disposeMap();
+    if(page==='near'){gpsSeq++;gpsBusy=false;}disposeMap();
     page = target;
+    if(target==='near'){nearMode='map';refitNear=true;}
     render();
+    if(target==='near'&&!pos)gps(false,true);
     scrollTo(0, 0);
     return;
   }
@@ -1546,6 +1667,29 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (!R().active) return;
+  if(a==='addressBatch'&&R().owner){addressBatchDialog();return;}
+  if(a==='prepareAddressBatch'){prepareAddressBatch(b);return;}
+  if(a==='stopAddressBatch'){addressBatchStop=true;return;}
+  if(a==='downloadAddressBatch'&&R().owner&&addressBatch?.uid===state.user?.uid){download(JSON.stringify({version:1,proposals:addressBatch.proposals.map(({p,a})=>({id:p.id,version:p.version,address:a})),errors:addressBatch.errors},null,2),'mpoint-address-proposals.json','application/json');return;}
+  if(a==='applyAddressBatch'){applyAddressBatch(b);return;}
+  if(a==='toggleNearSearch'){nearSearchOpen=!nearSearchOpen;const e=$('.near-search-box');if(e){e.hidden=!nearSearchOpen;if(nearSearchOpen)$('#near-search')?.focus();}return;}
+  if(a==='closeNearPoint'){nearSelected=null;renderNearSelected();return;}
+  if(a==='lookupAddress'){requestFormAddress(true);return;}
+  if(a==='confirmAddress'){
+    const f=$('#point-form');if(!f)return;
+    if(!addressText(formAddress(f))){notify('Введите адрес.');return;}
+    try{addressLookupCoords=formatCoordinates(parseCoordinates(f.elements.coords.value));}catch(e){notify(e.message);return;}
+    setAddressStatus(f,'Подтверждён');addressDirty=true;addressSeq++;clearTimeout(addressTimer);notify('Адрес подтверждён');return;
+  }
+  if(a==='showNotePhotos'&&modalPoint){
+    const box=$('#note-photos');if(!box)return;box.replaceChildren();
+    for(const src of notePhotos){
+      const wrap=document.createElement('figure'),img=document.createElement('img'),caption=document.createElement('figcaption');
+      img.alt='Фото точки из Google My Maps';img.loading='lazy';img.referrerPolicy='no-referrer';
+      caption.textContent='Фото из Google My Maps';img.onerror=()=>{img.remove();caption.textContent='Фото недоступно (возможно, требуются права доступа).';};
+      wrap.append(img,caption);box.append(wrap);img.src=src;
+    }b.hidden=true;return;
+  }
   if (a === 'gps') {
     gps();
     return;
@@ -1560,7 +1704,7 @@ document.addEventListener('click', (e) => {
   }
   if (a === 'clearPos') {
     pos = null;
-    mapAllowed = false;
+    mapAllowed = true;refitNear=true;nearSelected=null;
     render();
     return;
   }
@@ -1647,8 +1791,9 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   const t = e.target;
-  if (t.id === 'near-layer') {
-    nearLayer = t.value;
+  if(t.id==='near-radius'){radius=Number(t.value);refitNear=true;nearSelected=null;render();}
+  else if (t.id === 'near-layer') {
+    nearLayer = t.value;nearSelected=null;
     renderResults('near');
   } else if (t.id === 'points-layer') {
     listLayer = t.value;
@@ -1665,7 +1810,8 @@ document.addEventListener('change', (e) => {
   } else if (t.name === 'role' && t.closest('#invite-form')) resetGrants(t.value);
 });
 document.addEventListener('input', (e) => {
-  if (e.target.name === 'coords') preview();
+  if (e.target.name === 'coords') {preview();scheduleAddressLookup();}
+  if(e.target.name?.startsWith('addr_')&&e.target.closest('#point-form')){addressDirty=true;addressSeq++;clearTimeout(addressTimer);const f=e.target.closest('form');f.elements.addr_source.value='Вручную';setAddressStatus(f,'Требует проверки');}
   if (e.target.id === 'home-search') homeSearch(e.target.value);
   if (e.target.id === 'near-search') {
     nearQuery = e.target.value;
@@ -1683,12 +1829,14 @@ document.addEventListener('submit', (e) => {
   if (f.id === 'coord-form') {
     try {
       pos = parseCoordinates(new FormData(f).get('coords'));
-      close();
+      gpsSeq++;gpsBusy=false;refitNear=true;nearSelected=null;close();
       render();
     } catch (x) {
       fail(x);
     }
   } else if (f.id === 'point-form' && editDraft) {
+    const addr=collectAddress(f,new FormData(f));
+    if(addressText(addr)&&addr.status!=='Подтверждён'&&!confirm('Адрес ещё не подтверждён. Сохранить его с отметкой «Требует проверки»?'))return;
     if (editDraft.request) {
       const id = editDraft.request.id;
       run(async () => {
@@ -1748,7 +1896,7 @@ function dashboard() {
  <div class="section-title">Слои</div><div class="tiles">${LAYERS.map((l) => `<button class="card" data-layer="${esc(l.name)}" style="--tint:${l.color}"><b>${l.icon}</b><small>${state.points.filter((p) => p.content.category === l.name).length}</small><strong>${esc((l.title || l.name).replace('Загрузка рефрижераторы', 'Загрузка реф.'))}</strong></button>`).join('')}</div>`;
 }
 function searchBox(id, v) {
-  return `<input type="search" id="${id}" value="${esc(v)}" placeholder="Название, текст или координаты">`;
+  return `<input type="search" id="${id}" value="${esc(v)}" placeholder="Название, город, адрес, координаты">`;
 }
 function homeSearch(v) {
   const items = filterPoints(state.points, { query: v });
@@ -1784,7 +1932,7 @@ async function catalogMap() {
   try {
     await loadLeaflet();
     if (!el.isConnected) return;
-    map = L.map(el, { preferCanvas: true }).setView([52, 18], 6);
+    map = L.map(el, { preferCanvas: true, zoomAnimation:false,fadeAnimation:false,markerZoomAnimation:false }).setView([52, 18], 6);
     tiles(map);
     mapLayer = L.layerGroup().addTo(map);
     redrawMap(results('points'));
@@ -1795,7 +1943,7 @@ async function catalogMap() {
 function clearPreview() {
   seq++;
   clearTimeout(previewTimer);
-  previewMap?.remove();
+  previewMap?.stop();previewMap?.remove();
   previewMap = null;
 }
 function preview() {
@@ -1815,7 +1963,7 @@ function preview() {
       await loadLeaflet();
       if (rev !== seq || !el.isConnected) return;
       el.hidden = false;
-      previewMap = L.map(el).setView(p, 16);
+      previewMap = L.map(el,{zoomAnimation:false,fadeAnimation:false,markerZoomAnimation:false}).setView(p, 16);
       tiles(previewMap);
       const dot = L.circleMarker(p, {
         radius: 9,
@@ -1826,7 +1974,7 @@ function preview() {
       previewMap.on('click', ({ latlng }) => {
         if (Math.abs(latlng.lng) > 180) return;
         dot.setLatLng(latlng);
-        $('#point-form').elements.coords.value = formatCoordinates(latlng);
+        $('#point-form').elements.coords.value = formatCoordinates(latlng);scheduleAddressLookup();
       });
     } catch (e) {
       fail(e);
@@ -1976,10 +2124,10 @@ document.addEventListener('click', (e) => {
       .replaceAll('"', '""') +
     '"';
   const csv =
-    '\ufeffid,name,lat,lng,category,notes\r\n' +
+    '\ufeffid,name,lat,lng,category,notes,address_country,address_city,address_street,address_house,address_postcode,address_formatted,address_status,address_source,description\r\n' +
     points
       .map(({ id, content: c }) =>
-        [cell(id), cell(c.name), c.lat, c.lng, cell(titleOf(name)), cell(description(c))].join(','),
+        [cell(id), cell(c.name), c.lat, c.lng, cell(titleOf(name)), cell(c.notes), ...[...ADDRESS_FIELDS.map(([k])=>k),'status','source'].map(k=>cell(splitAddressNote(c.notes).address[k]||'')),cell(description(c))].join(','),
       )
       .join('\r\n');
   download(csv, name + '.csv', 'text/csv;charset=utf-8');
