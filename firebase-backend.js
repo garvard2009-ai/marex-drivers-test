@@ -1,4 +1,5 @@
-import { applyLayers } from './core.js?v=mpoint4';
+import {publishContent} from './road.js?v=road1';
+import { applyLayers } from './core.js?v=road1';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js';
 import {
   getAuth,
@@ -38,7 +39,7 @@ import {
   validId,
   id,
   contentEquals,
-} from './core.js?v=mpoint4';
+} from './core.js?v=road1';
 let auth,
   db,
   current = null,
@@ -376,7 +377,7 @@ const freshPoint = (
 });
 export async function savePoint(content, existing = null, comment = '') {
   requireRight(existing ? 'edit' : 'add');
-  content = normalizeContent(content);
+  content = normalizeContent(publishContent(content,existing?.content));
   const pointId = existing?.id ?? id();
   if (existing && contentEquals(existing, content)) throw Error('Изменений нет');
   if (!rights(member).publish) {
@@ -431,7 +432,8 @@ export async function decision(requestId, approve, reason = '', correction = nul
       (r.kind === 'new' ? !!p : !p || p.version !== r.baseVersion || !contentEquals(p, r.before))
     )
       throw Error('Конфликт версий: точка изменилась после подачи заявки');
-    const published = approve && correction ? normalizeContent(correction) : r.after;
+    const published = approve ? normalizeContent(publishContent(correction||r.after,p?.content)) : r.after;
+    if(approve&&p&&contentEquals(p,published))throw Error('После корректировки нет изменений');
     const e = id(),
       h = history(approve ? 'approve' : 'reject', r.pointId, {
         requestId,
@@ -454,6 +456,17 @@ export async function decision(requestId, approve, reason = '', correction = nul
     });
     if (approve) tx.set(pr, freshPoint(p, published, e, { newAuthor: r, createdAt: r.createdAt }));
   });
+}
+export async function dismissTask(existing){
+ if(!rights(member).manager)throw Error('Только для администратора');
+ requireRight('publish');
+ await runTransaction(db,async tx=>{
+   const pr=ref('points',existing.id),snap=await tx.get(pr),p=snap.data();
+   if(!p||existing.version!==p.version)throw Error('Точка изменилась');
+   const c={...p.content,taskMuted:true},e=id();
+   tx.set(ref('history',e),history('edit',existing.id,{before:p.content,after:c}));
+   tx.set(pr,freshPoint(p,c,e));
+ });
 }
 export async function removePoints(ids) {
   requireRight('remove');

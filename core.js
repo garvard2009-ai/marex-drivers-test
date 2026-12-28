@@ -79,7 +79,8 @@ export function applyLayers(entries) {
   LAYERS.splice(
     0,
     LAYERS.length,
-    ...rows.map(({ key, title }) => ({
+    ...rows.map(({ key, title, image }) => ({
+      ...(validImage(image,true)?{image}:{}),
       ...(base.find((l) => l.name === key) || { name: key, icon: '◆', color: '#386ddc' }),
       title,
     })),
@@ -135,6 +136,10 @@ export function normalizeCategory(c) {
         ? 'Парковки Jenty'
         : null;
 }
+export function validImage(s,icon=false){
+ return typeof s==='string'&&s.length<=(icon?16000:54000)&&
+ (icon?/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/:/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/).test(s);
+}
 export function normalizeContent(input, { imported = false } = {}) {
   const name = String(input.name ?? '').trim(),
     category = normalizeCategory(input.category),
@@ -145,6 +150,7 @@ export function normalizeContent(input, { imported = false } = {}) {
   if (!validCoordinates(lat, lng)) throw Error('Проверьте координаты');
   const notes = String(input.notes ?? '');
   if (notes.length > 200000) throw Error('Примечание слишком длинное для базы (до 200 000 символов)');
+  if(input.photos!=null&&(!Array.isArray(input.photos)||input.photos.length>3||input.photos.some(x=>!validImage(x))))throw Error('Недопустимый формат фото');
   const facilityStatus = defaultFacilities();
   for (const k of categoryFields(category)) {
     const x = input.facilityStatus?.[k];
@@ -167,6 +173,9 @@ export function normalizeContent(input, { imported = false } = {}) {
   const parkingCurrency = CURRENCIES.includes(input.parkingCurrency) ? input.parkingCurrency : 'EUR',
     time = (x) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(x ?? '')) ? String(x) : '');
   return {
+    ...(input.photos?.length?{photos:[...input.photos]}:{}),
+    ...(input.roadNew===true?{roadNew:true}:{}),
+    ...(input.taskMuted===true?{taskMuted:true}:{}),
     name,
     category,
     lat,
@@ -407,7 +416,7 @@ export function description(c, { coordinates = false } = {}) {
       'Референс-номер: ' + { yes: 'нужен', no: 'не нужен', unknown: 'неизвестно' }[c.referenceRequired],
     );
   const {address,note}=splitAddressNote(c.notes);
-  if(addressText(address)) out.push(composeAddressNote(address,'').trim());
+  if(address.city)out.push(address.city);
   if (note) out.push('Примечание: ' + clearNoteMarkup(note));
   return out.join('\n');
 }
@@ -426,6 +435,8 @@ export function diffContent(a, b) {
     referenceRequired: 'Референс-номер',
   };
   const out = [];
+  if(JSON.stringify(a?.photos||[])!==JSON.stringify(b?.photos||[]))out.push({label:'Фотографии',before:String(a?.photos?.length||0),after:String(b?.photos?.length||0)});
+  if(!!a?.taskMuted!==!!b?.taskMuted)out.push({label:'Задание',before:'Активно',after:'Закрыто'});
   for (const k of CONTENT_KEYS) {
     if (k === 'facilityStatus') {
       for (const f of FACILITIES) {
@@ -494,7 +505,7 @@ export function makeBackup(points, unlocated = []) {
       format: 'marex-map-backup',
       version: 2,
       createdAt: now(),
-      layers: LAYERS.map((l) => ({ key: l.name, title: l.title || l.name })),
+      layers: LAYERS.map((l) => ({ key: l.name, title: l.title || l.name, ...(l.image?{image:l.image}:{}) })),
       points,
       unlocated,
     },

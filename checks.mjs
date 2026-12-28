@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import {blankContent,normalizePoint,composeAddressNote} from './core.js?v=mpoint4';
-import {lookup,pair} from './finder.js?v=mpoint5';
+import {blankContent,normalizePoint,composeAddressNote} from './core.js?v=road1';
+import {lookup,pair} from './finder.js?v=road1';
 import {cityTest} from './cities.js?v=mpoint5';
-import {mapsKML,mapsCSV,recognize,applySuggestions} from './mymaps.js?v=mpoint5';
+import {mapsKML,mapsCSV,recognize,applySuggestions} from './mymaps.js?v=road1';
 const sample=(id,lat,lng,notes='')=>normalizePoint({id,authorEmail:'not-for-map@example.org',content:{...blankContent(),name:'Logistics Nord',lat,lng,notes}});
 const a=sample('1',51.13,4.445,'Есть туалет, душа нет. Стоянка 20 евро. Wi-Fi вроде есть.');
 const b=sample('2',51.081,4.445,'Kontich');
@@ -26,7 +26,7 @@ for(const fn of [mapsCSV,mapsKML]){
  assert(value.includes('Łódź')&&!value.includes('not-for-map'));
  assert.throws(()=>fn([a,a]));
 }
-import {decodePlace} from './address-search.js?v=mpoint5';
+import {decodePlace} from './address-search.js?v=road1';
 import {osmGeometry} from './cities.js?v=mpoint5';
 const firm=sample('firm',52,8);
 firm.content.name='Convest';
@@ -40,3 +40,20 @@ const rel={tags:{boundary:'administrative'},members:[way([[0,0],[1,0],[1,1]]),wa
 assert(cityTest(osmGeometry(rel))({lat:.5,lng:.5}));
 rel.members.pop();assert.throws(()=>osmGeometry(rel));
 console.log('PASS');
+
+import {gaps,activity,week,publishContent} from './road.js?v=road1';
+const freight={...a.content,category:'Загрузка тент'};
+assert.deepEqual(gaps(publishContent(freight,a.content)),[]);
+const fresh=publishContent(freight);
+assert.equal(gaps(fresh).length,5);
+assert.equal(gaps({...fresh,category:'Таможня'}).length,4);
+assert.equal(gaps(publishContent(fresh,{...fresh,taskMuted:true})).length,0);
+assert.deepEqual(gaps({...fresh,opens:'00:00',closes:'22:00',facilityStatus:{'Душ':'no','Туалет':'yes'},referenceRequired:'no'}),[]);
+const created={kind:'approve',authorEmail:'driver@example.org',pointId:a.id,after:fresh,createdAt:'2026-01-03T00:00:00Z'};
+assert.equal(week([a],[created],Date.parse('2026-01-09T00:00:00Z')).length,1);
+assert.equal(week([a],[created],Date.parse('2026-01-10T00:00:00Z')).length,0);
+assert.equal(activity([created,{...created,kind:'reject'},{...created,kind:'edit',before:fresh,after:{...fresh,taskMuted:true}},{...created,kind:'approve',before:a.content}],created.authorEmail),5);
+const photo={...a,content:{...a.content,photos:['data:image/jpeg;base64,/9j/AAAA']}};
+for(const fn of [mapsCSV,mapsKML])assert(!fn([photo]).includes('data:image/'));
+assert.throws(()=>normalizePoint({...a,content:{...a.content,photos:['javascript:invalid']}}));
+console.log('RoadMaps checks passed');

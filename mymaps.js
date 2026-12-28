@@ -1,5 +1,5 @@
 import { LAYERS, isParking, hasHours, isLoading, categoryFields, FACILITIES, TRI_LABEL,
-  splitAddressNote, addressText, clearNoteMarkup, notePhotoURLs, formatCoordinates } from './core.js?v=mpoint4';
+  splitAddressNote, addressText, clearNoteMarkup, notePhotoURLs, formatCoordinates } from './core.js?v=road1';
 
 const words = {
   'Туалет': /(?:^|[^\p{L}])(?:wc|туалет(?:а|ы|ом|ов)?|сануз(?:ел|ла))(?=$|[^\p{L}])/iu,
@@ -79,8 +79,8 @@ export function showSuggestion({label,key,value}){
 const layerName=k=>LAYERS.find(l=>l.name===k)?.title||k;
 export function mapDescription(p){
   const c=p.content,{address:a,note}=splitAddressNote(c.notes);
-  const lines=[layerName(c.category),addressText(a)?'Адрес: '+addressText(a):'Адрес не указан'];
-  if(addressText(a)&&a.status!=='Подтверждён')lines.push('Адрес требует проверки');
+  const lines=[layerName(c.category)];if(a.city)lines.push(a.city);
+
   lines.push('Координаты: '+formatCoordinates(c));
   if(isParking(c.category))lines.push('Парковка: '+c.parkingFeeMode+(c.parkingAmount?' · '+c.parkingAmount+' '+c.parkingCurrency:''));
   if(hasHours(c.category))lines.push('Часы работы: '+(c.opens||'…')+'–'+(c.closes||'…'));
@@ -88,7 +88,7 @@ export function mapDescription(p){
   if(isLoading(c.category))lines.push('Референс: '+({yes:'Нужен',no:'Не нужен',unknown:'Неизвестно'}[c.referenceRequired]));
   const text=clearNoteMarkup(note).trim();
   if(text)lines.push('','Примечание:',text);
-  lines.push('','Palm Maps · ID '+p.id+' · версия '+p.version);
+  lines.push('','RoadMaps · ID '+p.id+' · версия '+p.version);
   return lines.join('\n');
 }
 function validate(points){
@@ -103,11 +103,11 @@ function csvCell(s){return '"'+String(s??'').replace(/^(\s*[=+@-])/,"'$1").repla
 export function mapsCSV(points){
   validate(points);
   if(!points.length||points.length>1999)throw Error('Для одного файла нужен слой от 1 до 1 999 точек.');
-  const head=['ID','Версия','Название','Широта','Долгота','Слой','Страна','Город','Улица','Дом','Индекс','Адрес','Статус адреса','Парковка','Стоимость','Валюта',...FACILITIES,'Открытие','Закрытие','Референс','Примечание','Фото','Описание'];
+  const head=['ID','Версия','Название','Широта','Долгота','Слой','Город','Парковка','Стоимость','Валюта',...FACILITIES,'Открытие','Закрытие','Референс','Примечание','Описание'];
   const rows=points.map(p=>{
     const c=p.content,{address:a,note}=splitAddressNote(c.notes);
-    return [csvCell(p.id),p.version,csvCell(c.name),c.lat,c.lng,...[layerName(c.category),a.country,a.city,a.street,a.house,a.postcode,addressText(a),a.status,isParking(c.category)?c.parkingFeeMode:'',c.parkingAmount,c.parkingAmount?c.parkingCurrency:'',
-      ...FACILITIES.map(k=>categoryFields(c.category).includes(k)?TRI_LABEL[c.facilityStatus[k]]:''),c.opens,c.closes,isLoading(c.category)?({yes:'Да',no:'Нет',unknown:'Неизвестно'}[c.referenceRequired]):'',clearNoteMarkup(note),notePhotoURLs(note).join('\n'),mapDescription(p)].map(csvCell)].join(',');
+    return [csvCell(p.id),p.version,csvCell(c.name),c.lat,c.lng,...[layerName(c.category),a.city,isParking(c.category)?c.parkingFeeMode:'',c.parkingAmount,c.parkingAmount?c.parkingCurrency:'',
+      ...FACILITIES.map(k=>categoryFields(c.category).includes(k)?TRI_LABEL[c.facilityStatus[k]]:''),c.opens,c.closes,isLoading(c.category)?({yes:'Да',no:'Нет',unknown:'Неизвестно'}[c.referenceRequired]):'',clearNoteMarkup(note),mapDescription(p)].map(csvCell)].join(',');
   });
   return '\ufeff'+[head.join(','),...rows].join('\r\n');
 }
@@ -119,14 +119,14 @@ export function mapsKML(points){
     if(!rows.length)return '';
     return '<Folder><name>'+xml(layerName(l.name))+'</name>'+rows.map(p=>{
       const c=p.content,{address,note}=splitAddressNote(c.notes);
-      const html=xml(mapDescription(p)).replace(/\n/g,'<br/>')+notePhotoURLs(note).map(u=>'<br/><img src="'+xml(u)+'" width="300"/>').join('');
+      const html=xml(mapDescription(p)).replace(/\n/g,'<br/>');
       return '<Placemark id="mp_'+xml(p.id)+'"><name>'+xml(c.name)+'</name><description>'+xml(html)+'</description>'+
-        (addressText(address)?'<address>'+xml(addressText(address))+'</address>':'')+
+        
         '<ExtendedData><Data name="ID"><value>'+xml(p.id)+'</value></Data><Data name="Версия"><value>'+xml(p.version)+'</value></Data></ExtendedData>'+
         '<Point><coordinates>'+c.lng+','+c.lat+',0</coordinates></Point></Placemark>';
     }).join('')+'</Folder>';
   }).join('');
-  const file='<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Palm Maps</name>'+body+'</Document></kml>';
+  const file='<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>RoadMaps</name>'+body+'</Document></kml>';
   if(new TextEncoder().encode(file).length>5000000)throw Error('KML больше 5 МБ. Выгрузите слои отдельно в CSV.');
   return file;
 }

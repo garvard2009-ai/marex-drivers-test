@@ -1,12 +1,13 @@
 // Independent map workspace. Every edit still goes through the normal point form.
-export function exploreView({root,leaflet,tiles,searchBox,layers,getItems,position,esc,label,place,summary,details,share,resolve,changed,hint,isCity,notify,locate,allowed,rights,edit,add,placePin}){
+export function exploreView({root,leaflet,tiles,searchBox,layers,getItems,position,esc,label,place,summary,details,share,resolve,changed,hint,isCity,notify,locate,allowed,rights,edit,add,placePin,glyph}){
  let placing=false,awaitingId='',gpsToken=0;
- let observer,map,pins,chosen='',rows=[],layer='',value='',limit=8,focusIndex=-1,closed=false,me=position;
+ let observer,map,pins,chosen='',rows=[],layer=null,value='',limit=8,focusIndex=-1,closed=false,me=position;
  root.innerHTML='<section class="near-shell explorer"><div id="map" class="map-box">Загружаем карту…</div>'+
  '<div class="explore-top">'+searchBox('explore-search','')+
- '<div class="explore-chips" aria-label="Слои"></div><div class="explore-results" hidden></div></div>'+
- '<div class="explore-bottom"><div class="explore-buttons"><button class="exp-list">Список</button>'+(rights().add?'<button class="exp-add" aria-label="Добавить точку">＋ Точка</button>':'')+'<button class="exp-locate"  aria-label="Моя позиция">◎ GPS</button></div><div class="exp-place" hidden></div></div></section>';
- const el=s=>root.querySelector(s),field=el('#explore-search'),list=el('.explore-results'),card=el('.exp-place'),chips=el('.explore-chips'),target=el('#map');
+ '<div class="explore-results" hidden></div></div>'+
+ '<button class="layer-toggle" aria-label="Слои карты" aria-expanded="false"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7 12 2 22 7 12 12Z M2 12 12 17 22 12 M2 17 12 22 22 17"/></svg><small></small></button><section class="road-picker" hidden><div class="request-head"><strong>Слои карты</strong><button class="blue done">Готово</button></div><div class="road-chips"></div></section>'+
+ '<div class="explore-bottom"><div class="explore-buttons"><button class="exp-locate" aria-label="Моя позиция">◎</button>'+(rights().add?'<button class="exp-add" aria-label="Добавить точку">＋</button>':'')+'</div><div class="exp-place" hidden></div></div></section>';
+ const el=s=>root.querySelector(s),field=el('#explore-search'),list=el('.explore-results'),card=el('.exp-place'),chips=el('.road-chips'),target=el('#map');
  const viewport=window.visualViewport;
  function keyboard(){
    if(closed)return;
@@ -23,7 +24,7 @@ export function exploreView({root,leaflet,tiles,searchBox,layers,getItems,positi
  function hideCard(){chosen='';card.hidden=true;card.replaceChildren()}
  function showList(matches=rows){
    closeList();hideCard();list.hidden=false;field.setAttribute('aria-expanded','true');
-   list.innerHTML=matches.slice(0,limit).map(({p})=>'<button class="exp-row" data-pick="'+esc(p.id)+'"><span style="background:'+label(p).color+'">'+esc(label(p).icon)+'</span><span><strong>'+esc(p.content.name)+'</strong><small>'+esc(place(p,value))+'</small></span></button>').join('')||
+   list.innerHTML=matches.slice(0,limit).map(({p})=>'<button class="exp-row" data-pick="'+esc(p.id)+'"><span style="background:'+label(p).color+'">'+glyph(label(p))+'</span><span><strong>'+esc(p.content.name)+'</strong><small>'+esc(place(p,value))+'</small></span></button>').join('')||
      '<p class="tiny">'+(isCity(value)?'В границах города нет точек в выбранном слое.':'По тексту точек не найдено. Проверьте город или слой.')+'</p>';
    if(!matches.length&&layer){
      const n=getItems(value,'').length;
@@ -31,13 +32,13 @@ export function exploreView({root,leaflet,tiles,searchBox,layers,getItems,positi
        list.innerHTML='<p class="tiny">В других слоях найдено точек · '+n+'</p>';
        const reset=document.createElement('button');reset.className='primary wide';
        reset.textContent='Показать все слои';
-       reset.onclick=()=>{layer='';drawChips();chips.scrollLeft=0;limit=8;refresh(true)};
+       reset.onclick=()=>{layer=null;drawChips();chips.scrollLeft=0;limit=8;refresh(true)};
        list.append(reset);
      }
    }
    if(value.trim()&&rights().add){
     const find=document.createElement('button');find.className='blue wide new-from-search';
-    find.textContent='＋ Добавить по этому адресу';find.onclick=()=>add(value);list.append(find);
+    find.textContent='＋ Добавить точку';find.onclick=()=>add(value);list.append(find);
    }
    if(matches.length>limit){
      const more=document.createElement('button');more.className='blue wide';more.textContent='Ещё · '+(matches.length-limit);
@@ -58,7 +59,7 @@ export function exploreView({root,leaflet,tiles,searchBox,layers,getItems,positi
    }
    for(const group of groups.values()){
      const {p}=group.find(x=>x.p.id===chosen)||group[0],active=p.id===chosen,many=group.length>1&&!active,l=label(p);
-     const icon=L.divIcon({className:'mp-map-pin '+(active?'picked':''),iconSize:[40,42],iconAnchor:[20,36],html:'<span style="background:'+(active?'#ce332b':many?'#175d81':l.color)+'">'+(many?group.length:esc(l.icon))+'</span>'});
+     const icon=L.divIcon({className:'mp-map-pin '+(active?'picked':''),iconSize:[40,42],iconAnchor:[20,36],html:'<span style="background:'+(active?'#ce332b':many?'#175d81':l.color)+'">'+(many?group.length:glyph(l))+'</span>'});
      L.marker(p.content,{icon,title:many?group.length+' точек':p.content.name,zIndexOffset:active?1000:0}).addTo(pins).on('click',()=>{
        if(many){limit=8;showList(group);paint()}else pick(p.id);
      });
@@ -90,24 +91,39 @@ export function exploreView({root,leaflet,tiles,searchBox,layers,getItems,positi
  function refresh(adjust=false){
    if(closed||!target.isConnected)return;
    rows=getItems(value,layer);hint(value);
-   el('.exp-list').textContent='☰ Список · '+rows.length;
+   drawChips();
    if(awaitingId&&rows.some(r=>r.p.id===awaitingId)){chosen=awaitingId;awaitingId=''}
    if(adjust&&!placing)fit();
    if(chosen)pick(chosen,false);else if(!list.hidden||(adjust&&isCity(value)&&!placing))showList();
    paint();
  }
- function drawChips(){
-   chips.innerHTML=[{name:'',title:'Все слои'},...layers].map(l=>'<button aria-pressed="'+(l.name===layer)+'" data-filter="'+esc(l.name)+'">'+(l.name?'<i style="background:'+l.color+'"></i>':'')+esc(l.title||l.name)+'</button>').join('');
+ const picker=el('.road-picker'),toggle=el('.layer-toggle');
+ function menu(open){
+   picker.hidden=!open;toggle.setAttribute('aria-expanded',String(open));
+   if(open){field.blur();closeList();hideCard();paint();drawChips()}
  }
- drawChips();
+ function drawChips(){
+   toggle.querySelector('small').textContent=layer?String(layer.size):'';
+   chips.innerHTML=[{name:'',title:'Все слои',icon:'✓',color:'#3767bd'},...layers].map(l=>{
+     const on=!!(l.name?layer?.has(l.name):!layer);
+     return '<button aria-pressed="'+on+'" data-filter="'+esc(l.name)+'"><span class="layer-icon" style="background:'+l.color+'">'+glyph(l)+'</span><span>'+esc(l.title||l.name)+'</span><b>'+(on?'✓':'')+'</b></button>'
+   }).join('');
+ }
+ toggle.onclick=()=>menu(picker.hidden);
+ el('.done').onclick=()=>menu(false);
  chips.onclick=e=>{
    const b=e.target.closest('button');if(!b)return;
-   layer=b.dataset.filter;hideCard();limit=8;
-   for(const chip of chips.querySelectorAll('button'))chip.setAttribute('aria-pressed',String(chip===b));
-   b.scrollIntoView({block:'nearest',inline:'nearest'});refresh(true);
+   const key=b.dataset.filter;
+   if(!key)layer=null;
+   else{
+    layer??=new Set();
+    if(layer.has(key))layer.delete(key);else layer.add(key);
+    if(!layer.size)layer=null;
+   }
+   hideCard();limit=8;refresh();
  };
  field.oninput=()=>{value=field.value;limit=8;changed(value);hideCard();list.scrollTop=0;refresh(isCity(value));if(value.trim())showList();else closeList()};
- field.onfocus=()=>{keyboard();if(value.trim()){limit=8;showList()}};
+ field.onfocus=()=>{menu(false);keyboard();if(value.trim()){limit=8;showList()}};
  field.onkeydown=e=>{
   if(e.isComposing)return;
   if(e.key==='Escape'){e.preventDefault();closeList();field.blur();return}
@@ -120,11 +136,10 @@ export function exploreView({root,leaflet,tiles,searchBox,layers,getItems,positi
  };
  list.onpointerdown=e=>{if(e.pointerType==='mouse')e.preventDefault()};
  list.onclick=e=>{const b=e.target.closest('[data-pick]');if(b)pick(b.dataset.pick)};
- el('.exp-list').onclick=()=>{if(list.hidden){limit=8;showList()}else closeList()};
  el('.exp-locate').onclick=()=>{
    const ticket=++gpsToken;
    if(!navigator.geolocation)return notify('Геолокация недоступна');
-   navigator.geolocation.getCurrentPosition(r=>{if(closed||ticket!==gpsToken)return;me={lat:r.coords.latitude,lng:r.coords.longitude};locate(me);closeList();hideCard();map?.setView(me,14);paint()},()=>{if(!closed)notify('Нет доступа к GPS. Поиск работает без него.')},{timeout:12000});
+   navigator.geolocation.getCurrentPosition(r=>{if(closed||ticket!==gpsToken)return;me={lat:r.coords.latitude,lng:r.coords.longitude};locate(me);closeList();hideCard();menu(false);if(map){const level=Math.max(17,map.getZoom());map.flyTo(me,level,{duration:.7})}paint()},()=>{if(!closed)notify('Нет доступа к GPS. Поиск работает без него.')},{timeout:12000,enableHighAccuracy:true,maximumAge:0});
  };
  refresh();
  leaflet().then(()=>{
@@ -133,12 +148,12 @@ export function exploreView({root,leaflet,tiles,searchBox,layers,getItems,positi
    if(window.ResizeObserver){observer=new ResizeObserver(()=>map?.invalidateSize({pan:false}));observer.observe(target)}
    tiles(map);pins=L.layerGroup().addTo(map);
    map.on('moveend',paint);map.on('click',e=>{
-    if(placing){map.panTo(e.latlng,{animate:false});return}
+    menu(false);if(placing){map.panTo(e.latlng,{animate:false});return}
     field.blur();closeList();hideCard();paint();
    });
-   if(me)map.setView(me,10);else fit();paint();
+   if(chosen)pick(chosen);else if(me)map.setView(me,17);else fit();paint();
  }).catch(()=>{if(!closed){notify('Карта недоступна. Выберите точку из списка.');showList()}});
- if(el('.exp-add'))el('.exp-add').onclick=()=>add('');
+ if(el('.exp-add'))el('.exp-add').onclick=()=>add(value);
  function endPin(){
    placing=false;el('.explorer').classList.remove('placing');el('.pin-confirm')?.remove();el('.fixed-pin')?.remove();
  }
@@ -146,7 +161,7 @@ export function exploreView({root,leaflet,tiles,searchBox,layers,getItems,positi
    if(!map){notify('Карта ещё загружается');return false}
    if(!rights().add||closed)return false;
    if(placing)return true;
-   gpsToken++;placing=true;closeList();hideCard();paint();
+   menu(false);gpsToken++;placing=true;closeList();hideCard();paint();
    el('.explorer').classList.add('placing');
    el('.explorer').insertAdjacentHTML('beforeend','<div class="fixed-pin" aria-hidden="true"></div><div class="pin-confirm"><strong>Переместите карту под метку</strong><small>Можно нажать на нужное место</small><div class="split"><button class="ghost">Отмена</button><button class="primary">Выбрать</button></div></div>');
    el('.pin-confirm .ghost').onclick=endPin;
@@ -158,12 +173,16 @@ export function exploreView({root,leaflet,tiles,searchBox,layers,getItems,positi
  }
  function saved(id,c,created){
    if(closed)return;
-   if(created){
+   if(created||!getItems(value,layer).some(r=>r.p.id===id)){
       changed('');value='';field.value='';closeList();hideCard();
-      if(layer&&layer!==c.category){layer=c.category;drawChips()}
+      if(layer){layer.add(c.category);drawChips()}
    }
    awaitingId=id;refresh();
    if(map){map.setView(c,Math.max(map.getZoom(),15),{animate:false});if(chosen===id)pick(id)}
  }
- return {refresh,pinMode,saved,markMe(point){me=point;paint()},layer:()=>layer,value:()=>value,destroy(){closed=true;viewport?.removeEventListener("resize",keyboard);observer?.disconnect();map?.remove();map=null}};
+ function go(id){
+   if(!rows.some(r=>r.p.id===id)){layer=null;value='';field.value='';changed('');refresh()}
+   menu(false);pick(id);
+ }
+ return {go,refresh,pinMode,saved,markMe(point){me=point;paint()},layer:()=>layer?.size===1?[...layer][0]:'',value:()=>value,destroy(){closed=true;viewport?.removeEventListener("resize",keyboard);observer?.disconnect();map?.remove();map=null}};
 }
