@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {blankContent,normalizePoint,composeAddressNote} from './core.js?v=mpoint4';
-import {lookup,pair} from './finder.js?v=mpoint4';
-import {cityTest} from './cities.js?v=mpoint4';
-import {mapsKML,mapsCSV,recognize,applySuggestions} from './mymaps.js?v=mpoint4';
+import {lookup,pair} from './finder.js?v=mpoint5';
+import {cityTest} from './cities.js?v=mpoint5';
+import {mapsKML,mapsCSV,recognize,applySuggestions} from './mymaps.js?v=mpoint5';
 const sample=(id,lat,lng,notes='')=>normalizePoint({id,authorEmail:'not-for-map@example.org',content:{...blankContent(),name:'Logistics Nord',lat,lng,notes}});
 const a=sample('1',51.13,4.445,'Есть туалет, душа нет. Стоянка 20 евро. Wi-Fi вроде есть.');
 const b=sample('2',51.081,4.445,'Kontich');
@@ -26,4 +26,17 @@ for(const fn of [mapsCSV,mapsKML]){
  assert(value.includes('Łódź')&&!value.includes('not-for-map'));
  assert.throws(()=>fn([a,a]));
 }
+import {decodePlace} from './address-search.js?v=mpoint5';
+import {osmGeometry} from './cities.js?v=mpoint5';
+const firm=sample('firm',52,8);
+firm.content.name='Convest';
+for(const q of ['Conti','Конт','Contich','Konti','Конти'])assert.deepEqual(lookup([a,firm],{query:q}).map(x=>x.p.id),['1']);
+assert.deepEqual(lookup([a,firm],{query:'Con'}).map(x=>x.p.id),['1','firm']);
+assert.equal(lookup([a],{query:'Conti',layer:'other'}).length,0);
+const place=decodePlace({geometry:{type:'Point',coordinates:[4.445,51.13]},properties:{city:'Kontich',street:'Example',housenumber:'1'}},'Photon');
+assert.equal(place.address.house,'1');assert.equal(place.lat,51.13);assert.equal(place.lng,4.445);
+const way=pts=>({type:'way',role:'outer',geometry:pts.map(([lon,lat])=>({lon,lat}))});
+const rel={tags:{boundary:'administrative'},members:[way([[0,0],[1,0],[1,1]]),way([[0,0],[0,1],[1,1]])]};
+assert(cityTest(osmGeometry(rel))({lat:.5,lng:.5}));
+rel.members.pop();assert.throws(()=>osmGeometry(rel));
 console.log('PASS');

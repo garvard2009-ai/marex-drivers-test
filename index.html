@@ -6,22 +6,21 @@
     <meta name="theme-color" content="#111827" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="MPoint" />
+    <meta name="apple-mobile-web-app-title" content="Palm Maps" />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
-    <title>MPoint · Карта водителя 2.0</title>
-    <link rel="manifest" href="./manifest.webmanifest?v=mpoint4" />
-    <link rel="apple-touch-icon" href="./icon-192.png?v=mpoint4" />
-    <link rel="stylesheet" href="./style.css?v=mpoint4" />
+    <title>Palm Maps · Карта водителя</title>
+    <link rel="manifest" href="./manifest.webmanifest?v=mpoint5" />
+    <link rel="apple-touch-icon" href="./palm-192.png?v=mpoint4" />
+    <link rel="stylesheet" href="./style.css?v=mpoint5" />
   </head>
   <body>
     <main id="login">
       <div class="login-brand">
-        <span class="brand">MPoint</span>
+        <span class="brand"><svg viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M256 451C204 399 98 296 98 208a158 158 0 1 1 316 0c0 88-106 191-158 243ZM195 349Q197 274 256 193Q195 202 175 258Q159 191 235 174Q188 154 139 190Q171 121 242 151Q226 116 188 104Q242 82 266 142Q293 86 354 114Q301 120 284 157Q343 129 376 199Q323 156 287 180Q348 194 325 259Q316 210 272 194Q230 259 231 372Z"/></svg>Palm Maps</span>
         <p>КАРТА ВОДИТЕЛЯ</p>
       </div>
-      <img class="truck" src="./truck.jpg" alt="Чёрный Mercedes Actros с логотипом MAREX" />
       <div class="login-card">
-        <h1>Добро пожаловать</h1>
+        <h1>Реф на работе. Я на море.</h1>
         <p id="login-message">Подключение защищённого приложения…</p>
         <div id="login-actions">
           <button class="primary" id="google" disabled>
@@ -30,12 +29,12 @@
         </div>
         <p class="tiny">Доступ только по приглашению. Местоположение не сохраняется автоматически.</p>
       </div>
-      <footer>MPoint 2.0 · Международные перевозки</footer>
+
     </main>
     <div id="workspace" hidden>
       <header class="topbar">
         <button id="back" data-action="back" hidden>‹ Назад</button>
-        <div><span class="brand">MPoint</span><span class="brand-sub">КАРТА ВОДИТЕЛЯ</span></div>
+        <div><span class="brand">Palm Maps</span><span class="brand-sub">КАРТА ВОДИТЕЛЯ</span></div>
         <button id="profile" class="avatar" data-nav="settings" title="Профиль">Я</button>
       </header>
       <div id="mode-banner" hidden></div>
@@ -51,6 +50,6 @@
     <dialog id="dialog"><div id="dialog-content"></div></dialog>
     <div id="toast" role="status"></div>
     <noscript>Включите JavaScript для работы приложения.</noscript>
-    <script type="module" src="./app.js?v=mpoint4"></script>
+    <script type="module" src="./app.js?v=mpoint5"></script>
   </body>
 </html>

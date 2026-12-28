@@ -23,7 +23,7 @@ SOFTWARE. */
 const kontich={"type":"Polygon","coordinates":[[[4.400348,51.118195],[4.40218,51.119087],[4.405842,51.116913],[4.410496,51.11726],[4.417458,51.114617],[4.422052,51.118508],[4.426705,51.115113],[4.425019,51.114044],[4.426082,51.113377],[4.425592,51.111111],[4.430076,51.107929],[4.438346,51.106797],[4.437467,51.105911],[4.43864,51.104668],[4.43688,51.104618],[4.439196,51.10223],[4.435853,51.100056],[4.440204,51.094628],[4.444595,51.095867],[4.450946,51.100155],[4.453488,51.098759],[4.451767,51.098343],[4.455924,51.093853],[4.461574,51.094846],[4.465492,51.093151],[4.474203,51.096741],[4.473293,51.099613],[4.470373,51.099835],[4.473092,51.104153],[4.478188,51.113229],[4.486734,51.115578],[4.472369,51.141846],[4.464957,51.141197],[4.461248,51.143368],[4.464648,51.146439],[4.462826,51.147278],[4.459091,51.144364],[4.458425,51.145756],[4.452801,51.145184],[4.451844,51.146889],[4.431559,51.14539],[4.431163,51.147698],[4.428537,51.149323],[4.413798,51.145649],[4.40733,51.146176],[4.403925,51.149487],[4.40129,51.149815],[4.40034,51.146515],[4.402993,51.146919],[4.404462,51.143914],[4.408402,51.14272],[4.405476,51.140431],[4.408625,51.139157],[4.408735,51.13329],[4.405757,51.132794],[4.406975,51.130364],[4.404943,51.129994],[4.405299,51.127163],[4.402975,51.126911],[4.402657,51.125118],[4.396512,51.119141],[4.397166,51.118023],[4.400348,51.118195]]]};
 const norm=s=>String(s||'').trim().toLowerCase().replace(/ё/g,'е').replace(/ł/g,'l').normalize('NFD').replace(/\p{M}/gu,'').replace(/\s+/g,' ');
 export function localCity(q){
- return /^(kontich|контих|контич|контик|коньчик|kontich 2550|2550 kontich)(,? (бельгия|belgie|belgium|be))?$/.test(norm(q))?
+ return /^([kc]ontich|контiх|контих|контич|контик|коньчик|kontich 2550|2550 kontich)(,? (бельгия|belgie|belgium|be))?$/.test(norm(q))?
  {name:'Kontich',country:'België',geometry:kontich}:null;
 }
 // GeoJSON positions are longitude first. The bounding box is only a fast rejection.
@@ -66,9 +66,14 @@ export async function cityOptions(value,apiKey,signal){
  const local=localCity(value);
  if(local)return [local];
  if(!apiKey&&belgianName(value))return [belgianName(value)];
- if(!apiKey)throw Error('Сервис границ не настроен для этого домена.');
- const key=norm(value);
+
+ const key=(apiKey?'geo:':'osm:')+norm(value);
  if(cache.has(key))return cache.get(key);
+ if(!apiKey){
+   const rows=await osmOptions(value,signal);
+   if(cache.size>40)cache.clear();
+   cache.set(key,rows);return rows;
+ }
  const data=await request('v1/geocode/search',{text:value.trim(),type:'city',format:'json',limit:6},apiKey,signal);
  const rows=(data.results||[]).filter(r=>r.place_id).map(r=>({name:r.city||r.town||r.village||r.name||value,country:[r.state,r.country].filter(Boolean).join(', '),id:r.place_id}));
  if(!rows.length)throw Error('Город не найден. Уточните название и страну.');
@@ -77,6 +82,13 @@ export async function cityOptions(value,apiKey,signal){
 }
 export async function cityShape(city,apiKey,signal){
  if(city.geometry)return city;
+ if(Number.isSafeInteger(city.relation)){
+   const data='[out:json][timeout:12];rel('+city.relation+');out geom;';
+   const res=await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(data),{signal,credentials:'omit',referrerPolicy:'no-referrer'});
+   if(!res.ok)throw Error('Нет границы');
+   const relation=(await res.json()).elements.find(e=>e.type==='relation'&&e.id===city.relation);
+   city.geometry=osmGeometry(relation);return city;
+ }
  if(city.code&&/^\d{4}$/.test(city.code)){
    const r=await fetch('https://raw.githubusercontent.com/miambe/Municipalities-in-Belgium/master/geojson/'+city.code+'.geojson',{signal,credentials:'omit',referrerPolicy:'no-referrer'});
    if(!r.ok)throw Error('Граница недоступна');
@@ -89,4 +101,60 @@ export async function cityShape(city,apiKey,signal){
  if(!shape)throw Error('У города нет доступной границы. Радиус не используется.');
  city.geometry=shape.geometry;
  return city;
+}
+
+export function cityPrefix(q){
+ return /^(?:[kc]on(?:t(?:i(?:c)?)?)?|кон(?:т(?:и)?|ь(?:ч(?:и)?)?)?)$/.test(norm(q))?localCity('Kontich'):null;
+}
+export const inKontich=cityTest(kontich);
+
+// A city search initiated explicitly in the keyless preview. Never substitute a
+// place node, bounding box, or search radius for an administrative boundary.
+async function osmOptions(value,signal){
+ const url=new URL('https://photon.komoot.io/api/');
+ url.search=new URLSearchParams({q:value.trim(),limit:10,layer:'city'});
+ const res=await fetch(url,{signal,credentials:'omit',referrerPolicy:'no-referrer'});
+ if(!res.ok)throw Error('Город недоступен');
+ const rows=(await res.json()).features.map(f=>f.properties)
+   .filter(p=>p.osm_type==='R'&&Number.isSafeInteger(+p.osm_id)&&+p.osm_id>0&&p.name)
+   .map(p=>({name:p.name,relation:+p.osm_id,country:[p.state,p.country].filter(Boolean).join(', ')}));
+ if(!rows.length)throw Error('Границы города не найдены');
+ return rows;
+}
+export function osmGeometry(relation){
+ if(relation?.tags?.boundary!=='administrative')throw Error('Нет административной границы');
+ const parts={inner:[],outer:[]};
+ for(const m of relation.members){
+   if(m.role!=='outer'&&m.role!=='inner')continue;
+   if(m.type!=='way'||!m.geometry||m.geometry.length<2)throw Error('Неполная граница');
+   parts[m.role].push(m.geometry.map(p=>{
+     if(!Number.isFinite(p?.lat)||!Number.isFinite(p?.lon))throw Error('Нет координат');
+     return [p.lon,p.lat];
+   }));
+ }
+ const same=(a,b)=>a[0]===b[0]&&a[1]===b[1];
+ function rings(segments){
+   const result=[];
+   while(segments.length){
+     const ring=segments.pop();
+     while(!same(ring[0],ring.at(-1))){
+       const tip=ring.at(-1);
+       const i=segments.findIndex(s=>same(tip,s[0])||same(tip,s.at(-1)));
+       if(i<0)throw Error('Разрыв границы');
+       const [next]=segments.splice(i,1);
+       if(!same(tip,next[0]))next.reverse();
+       for(let j=1;j<next.length;j++)ring.push(next[j]);
+     }
+     if(ring.length<4)throw Error('Некорректная граница');
+     result.push(ring);
+   }
+   return result;
+ }
+ const coordinates=rings(parts.outer).map(r=>[r]);
+ for(const hole of rings(parts.inner)){
+   const parent=coordinates.find(([outer])=>inRing(outer,...hole[0])>0);
+   if(!parent)throw Error('Не найдена внешняя граница');
+   parent.push(hole);
+ }
+ const geometry={type:'MultiPolygon',coordinates};cityTest(geometry);return geometry;
 }

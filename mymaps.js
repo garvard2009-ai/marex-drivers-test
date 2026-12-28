@@ -88,7 +88,7 @@ export function mapDescription(p){
   if(isLoading(c.category))lines.push('Референс: '+({yes:'Нужен',no:'Не нужен',unknown:'Неизвестно'}[c.referenceRequired]));
   const text=clearNoteMarkup(note).trim();
   if(text)lines.push('','Примечание:',text);
-  lines.push('','MPoint · ID '+p.id+' · версия '+p.version);
+  lines.push('','Palm Maps · ID '+p.id+' · версия '+p.version);
   return lines.join('\n');
 }
 function validate(points){
@@ -126,7 +126,7 @@ export function mapsKML(points){
         '<Point><coordinates>'+c.lng+','+c.lat+',0</coordinates></Point></Placemark>';
     }).join('')+'</Folder>';
   }).join('');
-  const file='<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>MPoint</name>'+body+'</Document></kml>';
+  const file='<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Palm Maps</name>'+body+'</Document></kml>';
   if(new TextEncoder().encode(file).length>5000000)throw Error('KML больше 5 МБ. Выгрузите слои отдельно в CSV.');
   return file;
 }

@@ -1,5 +1,5 @@
 import {LAYERS,clearNoteMarkup,splitAddressNote,formatCoordinates,distance,validCoordinates} from './core.js?v=mpoint4';
-import {localCity,cityIndex} from './cities.js?v=mpoint4';
+import {localCity,cityIndex,cityPrefix,inKontich} from './cities.js?v=mpoint5';
 
 export function pair(input){
  let s=String(input??'').trim().replace(/−/g,'-');
@@ -32,6 +32,7 @@ function searchable(c){
 }
 export function lookup(points,{query='',layer='',facility='',pos=null,radius=null,city=null}={}){
  const raw=query.trim(),q=fold(raw),coords=pair(raw),place=city||localCity(raw);
+ const prefix=!place&&cityPrefix(raw);
  const inside=place?cityIndex(points,place):null;
  const words=q.split(' ').filter(x=>!['ул','улица','дом','г','город','индекс'].includes(x));
  const labels=new Map(LAYERS.map(l=>[l.name,fold(l.title||l.name)]));
@@ -41,6 +42,7 @@ export function lookup(points,{query='',layer='',facility='',pos=null,radius=nul
  if(layer&&c.category!==layer||facility&&c.facilityStatus[facility]!=='yes')continue;
  let score=0;
  if(inside){if(!inside.has(p.id))continue}
+ else if(prefix&&inKontich(c))score=-1;
  else if(coords){
  const meters=distance(coords,c)*1000;
  if(meters>12)continue;
