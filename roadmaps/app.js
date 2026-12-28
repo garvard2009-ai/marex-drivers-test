@@ -1,11 +1,12 @@
-import {duplicates,localList,permit,gpsPosition,checkVisit} from './driver-tools.js?v=road2';
-import {gaps,activity,week,picture,publishContent} from './road.js?v=road2';
-import {searchAddress,clearAddressSearch} from './address-search.js?v=road2';
+import {monitor,count,explain,geoLimit,usage} from './services.js?v=1';
+import {duplicates,localList,permit,gpsPosition,checkVisit} from './driver-tools.js?v=rm11';
+import {gaps,activity,week,picture,publishContent} from './road.js?v=rm11';
+import {searchAddress,clearAddressSearch} from './address-search.js?v=rm11';
 import {exploreView} from './explore.js?v=road3';
 import names from './gazetteer.js?v=roadcities4';
-import {lookup,pair,fold} from './finder.js?v=road2';
-import {belgianName,cityTest,cityPrefix,inKontich,localCity,cityOptions,cityShape} from './cities.js?v=roadcities5';
-import {recognize,showSuggestion,applySuggestions,mapsCSV,mapsKML} from './mymaps.js?v=road2';
+import {lookup,pair,fold} from './finder.js?v=rm11';
+import {belgianName,cityTest,cityPrefix,inKontich,localCity,cityOptions,cityShape} from './cities.js?v=rm11';
+import {recognize,showSuggestion,applySuggestions,mapsCSV,mapsKML} from './mymaps.js?v=rm11';
 import { firebaseConfig } from './firebase-config.js';
 import { geoapifyBrowserKey } from './geo-config.js?v=roadcities4';
 import {
@@ -120,7 +121,16 @@ const notify = (s) => {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), 4300);
 };
-const fail = (e) => notify(e?.message || String(e));
+const fail = e => notify(explain(e));
+function checkUsage(){
+ const s=usage();
+ if(!(s.read>=40000||s.geo>=2400))return;
+ try{
+  if(localStorage.getItem('rm-warned')===s.day)return;
+  localStorage.setItem('rm-warned',s.day);
+ }catch{return}
+ notify('Высокая нагрузка на этом устройстве. Проверьте лимиты в админ-кабинете.');
+}
 function renderLogin(error = '') {
   const r = R();
   $('#login').hidden = r.active;
@@ -134,7 +144,7 @@ function renderLogin(error = '') {
         : 'Проверяем права через сервер…'
       : 'Войдите в свой аккаунт Google.');
   $('#login-actions').innerHTML = state.user
-    ? '<button class="primary" data-action="logout">Другой аккаунт</button>'
+    ? (error?'<button class="primary" data-action="retrySync">Повторить подключение</button>':'')+'<button class="primary" data-action="logout">Другой аккаунт</button>'
     : '<button class="primary" id="google" data-action="signIn" ' +
       (error ? 'disabled' : '') +
       '><span class="google-g">G</span> Войти через Google</button>';
@@ -145,13 +155,14 @@ async function start() {
       renderLogin('Нет подключения к базе.');
       return;
     }
-    backend = await import('./firebase-backend.js?v=road2');
+    backend = await import('./firebase-backend.js?v=rm11');
     await backend.connect((s) => {
       const old = state,
         oldRole = JSON.stringify(old.member),
         newRole = JSON.stringify(s.member);
       state = s;
       if (s.error && s.error !== old.error) notify(s.error);
+      if(R().manager&&s.user&&s.member&&s.ready?.points)checkUsage();
       const change = old.user?.uid !== s.user?.uid || oldRole !== newRole;
       if (change) {
         if(old.user?.uid!==s.user?.uid||s.member?.publicMap)page='explore';
@@ -381,8 +392,12 @@ function duplicateOK(c,existing){
 function connection(){
  const indicator=$('#network-state');
  if(!indicator)return;
- indicator.hidden=navigator.onLine!==false;
- indicator.textContent='Без сети · поиск по сохранённым точкам';
+ const warning=navigator.onLine===false?'Без сети · данные могут устареть':state.error?'Данные могут устареть':state.delta&&(!state.ready?.points||!state.ready?.history)?'Сохранённые данные · идёт обновление…':'';
+ indicator.hidden=!warning;indicator.textContent=warning;
+ if(state.error&&navigator.onLine!==false){
+   const b=document.createElement('button');b.type='button';b.className='blue';b.textContent='Подробнее';
+   b.onclick=()=>notify(state.error);indicator.append(' ',b);
+ }
 }
 window.addEventListener('offline',connection);
 window.addEventListener('online',()=>{connection();if(page==='explore')explorer?.reloadTiles()});
@@ -467,7 +482,7 @@ function locateInForm(){
     b.textContent=[place.name,place.address.city,place.address.country].filter((x,i,a)=>x&&a.indexOf(x)===i).join(' · ');
     b.onclick=()=>display(place);out.append(b);
    }
-  }catch{if(id===rev)out.textContent='Поиск недоступен. Используйте GPS или координаты.'}finally{clearTimeout(timer)}
+  }catch(e){if(id===rev)out.textContent=e.message===geoLimit?geoLimit:'Поиск недоступен. Используйте GPS или координаты.'}finally{clearTimeout(timer)}
  };
 }
 function compareCards(r){
@@ -693,7 +708,7 @@ async function openMap() {
     el.innerHTML='';
     const start=pos?[pos.lat,pos.lng]:[52,18];
     map=L.map(el,{maxZoom:19,zoomControl:false,zoomAnimation:false,fadeAnimation:false,markerZoomAnimation:false}).setView(start,pos?10:5);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',detectRetina:false,updateWhenIdle:true}).addTo(map).once('tileerror',()=>notify('Карта недоступна. Список остаётся доступен.'));
+    tiles(map);
     mapLayer=L.layerGroup().addTo(map);
     redrawMap(results('near'));
     if(nearQuery.trim())fitSearch(results('near'));else if(pos&&refitNear){map.fitBounds(mapLayer.getLayers().find(x=>x instanceof L.Circle).getBounds(),{paddingTopLeft:[14,128],paddingBottomRight:[14,106],maxZoom:14,animate:false});refitNear=false;}
@@ -1238,7 +1253,7 @@ function admin() {
     (R().owner ? rowAction('▦', 'Настроить слои', 'Названия и порядок', 'layers') : '') +
     (R().transfer ? row('⇅', 'Импорт и экспорт', 'KML и JSON', 'transfer') : '') +
     (R().remove ? row('×', 'Удаление точек', 'Выбор точек', 'bulk') : '') +
-    '</div>'
+    '</div>'+monitor(state)
   );
 }
 function users() {
@@ -1835,6 +1850,7 @@ document.addEventListener('click', (e) => {
     close();
     return;
   }
+  if(a==='retrySync'){location.reload();return}
   if (a === 'signIn') {
     run(() => backend.signIn(), b);
     return;
@@ -2120,7 +2136,7 @@ async function resolveCity(value){
  cityTest(result.geometry);
  clearTimeout(timeout);placeFilter={query:key,city:result};placeMessage='';
  if(page==='home')homeSearch(value);else if(page==='explore')explorer?.refresh(true);else {renderResults(page);if(page==='near'&&map)fitSearch(results('near'))}
- }catch(e){clearTimeout(timeout);if(valid())message('Граница недоступна. Ниже только совпадения по тексту.')}
+ }catch(e){clearTimeout(timeout);if(valid())message(e.message===geoLimit?geoLimit:'Граница недоступна. Ниже только совпадения по тексту.')}
  };
  message('Ищем город…');
  try{
@@ -2133,7 +2149,7 @@ async function resolveCity(value){
  options.forEach(c=>{
  const b=document.createElement('button');b.className='blue';b.textContent=c.name+' · '+c.country;b.onclick=()=>select(c);box.append(b);
  });
- }catch(e){clearTimeout(timeout);if(valid())message('Не удалось найти границу. Показаны совпадения по тексту.')}
+ }catch(e){clearTimeout(timeout);if(valid())message(e.message===geoLimit?geoLimit:'Не удалось найти границу. Показаны совпадения по тексту.')}
 }
 function searchChanged(value){
  if(currentCity(value)&&placeFilter?.query===fold(value))return;
@@ -2178,12 +2194,20 @@ function homeSearch(v) {
     };
 }
 function tiles(m) {
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-  })
-    .addTo(m)
-    .once('tileerror', () => notify('Карта недоступна. Проверьте интернет.'));
+ let warned=false,errors=0;
+ const layer=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+   maxZoom:19,updateWhenIdle:true,updateWhenZooming:false,keepBuffer:2,detectRetina:false,
+   attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+ });
+ layer.on('tileerror',()=>{
+   count('tiles');
+   if(++errors>=2&&!warned){
+     warned=true;
+     notify('Фон карты не загрузился. Поиск по точкам и копирование координат доступны.');
+   }
+ });
+ layer.on('load',()=>{if(!errors)warned=false;errors=0});
+ layer.addTo(m);
 }
 async function catalogMap() {
   const el = $('#map');

@@ -1,5 +1,7 @@
-import {permit} from './driver-tools.js?v=road2';
-import {publishContent} from './road.js?v=road2';
+import {count,explain} from './services.js?v=1';
+import {storage,mergeRows,visiblePoints,cursor} from './sync.js?v=1';
+import {permit} from './driver-tools.js?v=rm11';
+import {publishContent} from './road.js?v=rm11';
 import { applyLayers, parseImport, prepareImport } from './core.js?v=road2';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js';
 import {
@@ -130,13 +132,89 @@ function clear() {
   listeners = [];
   state = blank();
 }
+function syncMap(r,rev){
+ const session=state,cacheKey=current.uid+':'+(r.manager?'admin':'user');
+ let points=[],history=[],closed=false,dirty=false,timer,baseline=Date.now();
+ const live=()=>!closed&&revision===rev&&state===session;
+ const render=()=>{
+  session.history=history;
+  session.points=visiblePoints(points,history);
+  session.loading=!session.ready.points||!session.ready.history;
+  emit();
+ };
+ function save(){
+   if(!dirty||!session.ready.points||!session.ready.history)return;
+   dirty=false;
+   storage(cacheKey,'put',{points:session.points,history,at:baseline}).catch(()=>{session.cacheFailed=true});
+ }
+ const hide=()=>{if(!closed&&document.hidden)save()};
+ document.addEventListener('visibilitychange',hide);
+ listeners.push(()=>{document.removeEventListener?.('visibilitychange',hide);clearTimeout(timer);if(!closed)save();closed=true});
+ function watch(key,fullOnly=false){
+   const isPoint=key==='points',field=isPoint?'updatedAt':'createdAt';
+   const since=fullOnly?null:cursor(isPoint?points:history,field);
+   let q=coll(key);
+   if(!isPoint&&!r.manager)q=query(q,where('public','==',true));
+   if(since)q=query(q,where(field,'>=',since));
+   let stopped=false,off,first=true;
+   const stop=()=>{stopped=true;off?.()};
+   off=onSnapshot(q,{includeMetadataChanges:true},snap=>{
+     if(!live()||stopped)return;
+     if(snap.metadata.fromCache||snap.metadata.hasPendingWrites){
+       session.ready[key]=false;session.loading=true;emit();return;
+     }
+     const changes=snap.docChanges();
+     count('read',first?snap.docs.length:changes.filter(c=>c.type!=='removed').length);
+     const rows=snap.docs.map(isPoint?mapPoint:mapHistory);
+     if(isPoint)points=mergeRows(points,rows,!since);
+     else history=mergeRows(history,rows,!since);
+     session.ready[key]=true;
+     render();
+     if(first||changes.length)dirty=true;
+     first=false;
+     if(dirty){clearTimeout(timer);timer=setTimeout(save,400)}
+     // Replace initial broad listeners with a narrow tail for mobile reconnects.
+     if(!fullOnly&&rows.length>150){
+       const next=cursor(rows,field);
+       if(next&&(!since||+next>+since)&&rows.filter(x=>Date.parse(x[field])>=+next).length<rows.length/2){
+         stop();watch(key);
+       }
+     }
+   },err=>{
+     if(!live()||stopped)return;
+     if(since&&err.code==='failed-precondition'){stop();watch(key,true);return}
+     session.ready[key]=false;
+     session.error=explain(err);
+     if(err.code==='permission-denied'){
+       closed=true;session.points=[];session.history=[];storage(cacheKey,'delete').catch(()=>{});
+     }
+     emit();
+   });
+   listeners.push(stop);
+ }
+ async function start(){
+  let saved;
+  try{saved=await Promise.race([storage(cacheKey),new Promise(res=>setTimeout(res,1800))])}
+  catch{session.cacheFailed=true}
+  if(!live())return;
+  if(saved&&Date.now()-saved.at<30*86400000&&Array.isArray(saved.points)&&Array.isArray(saved.history)){
+    baseline=saved.at;points=saved.points;history=saved.history;session.delta=true;render();
+  }
+  watch('history');watch('points');
+ }
+ start();
+}
+function forgetCache(uid){
+ if(uid)for(const kind of ['admin','user'])storage(uid+':'+kind,'delete').catch(()=>{});
+}
 function subscribe(key, q, mapper, rev) {
+  const session=state;let first=true;
   listeners.push(
     onSnapshot(
       q,
       { includeMetadataChanges: true },
       (snap) => {
-        if (rev !== revision) return;
+        if (session!==state||rev !== revision) return;
         state.ready[key] = !snap.metadata.fromCache && !snap.metadata.hasPendingWrites;
         if (snap.metadata.fromCache) {
           state[key] = [];
@@ -144,14 +222,15 @@ function subscribe(key, q, mapper, rev) {
           emit();
           return;
         }
+        count('read',first?snap.docs.length:snap.docChanges().filter(c=>c.type!=='removed').length);first=false;
         state[key] = snap.docs.map(mapper);
         state.loading = false;
         emit();
       },
       (e) => {
-        if (rev !== revision) return;
-        state[key] = [];
-        state.error = e.code === 'permission-denied' ? 'Доступ изменился. Войдите заново.' : e.message;
+        if (session!==state||rev !== revision) return;
+        if(e.code==='permission-denied')state[key] = [];
+        state.ready[key]=false;state.error=explain(e);
         emit();
       },
     ),
@@ -179,10 +258,12 @@ async function loadPublicMap(rev, session) {
 function setMember(m, rev) {
   if (rev !== revision) return;
   clear();
+  if(current&&rights(member).manager&&!rights(m).manager)forgetCache(current.uid);
   member = m;
   state = blank();
   state.loading = !!m?.publicMap;
   emit();
+  if(m?.publicMap||m?.role==='blocked')forgetCache(current?.uid);
   if(m?.publicMap){loadPublicMap(rev,state);return}
   const r = rights(member);
   if (!r.active) {
@@ -190,37 +271,34 @@ function setMember(m, rev) {
       thaw = setTimeout(() => setMember(m, rev), Math.min(2147483647, m.permissions.until - Date.now() + 30));
     return;
   }
+  const activeSession=state;
   listeners.push(
     onSnapshot(
       doc(db, V2_COLLECTIONS.system, 'layers'),
       { includeMetadataChanges: true },
       (snap) => {
-        if (rev !== revision || snap.metadata.fromCache) return;
+        if (activeSession!==state || rev !== revision || snap.metadata.fromCache) return;
         applyLayers(snap.data()?.entries);
         state.ready.layers = true;
         state.layerRev = snap.data()?.revision || 0;
         emit();
       },
-      () => {
+      (err) => {
+        if(activeSession!==state||rev!==revision)return;
+        state.error=explain(err);
         state.ready.layers = false;
         state.layerRev = null;
         emit();
       },
     ),
   );
-  subscribe('points', coll('points'), mapPoint, rev);
+  syncMap(r,rev);
   subscribe(
     'requests',
     (r.moderate||r.stats||r.owner)
       ? coll('requests')
       : query(coll('requests'), where('authorEmail', '==', emailKey(current.email))),
     mapRequest,
-    rev,
-  );
-  subscribe(
-    'history',
-    r.manager ? coll('history') : query(coll('history'), where('public', '==', true)),
-    mapHistory,
     rev,
   );
   if (r.users) subscribe('invites', coll('invites'), mapInvite, rev);
@@ -244,13 +322,14 @@ export async function connect(onState) {
   try {
     await getRedirectResult(auth);
   } catch (e) {
-    if (e.code !== 'auth/no-auth-event') state.error = e.message;
+    if (e.code !== 'auth/no-auth-event') state.error = explain(e);
   }
   onAuthStateChanged(auth, async (user) => {
     const rev = ++revision;
     accessUnsub?.();
     accessUnsub = null;
     clear();
+    if(current&&current.uid!==user?.uid)forgetCache(current.uid);
     current = user;
     claims = null;
     member = null;
@@ -258,8 +337,9 @@ export async function connect(onState) {
     emit();
     if (!user) return;
     try {
-      claims = (await user.getIdTokenResult()).claims;
+      const token=await user.getIdTokenResult();
       if (rev !== revision) return;
+      claims=token.claims;
       if (
         claims.email_verified !== true ||
         claims.firebase?.sign_in_provider !== 'google.com' ||
@@ -274,6 +354,7 @@ export async function connect(onState) {
         setMember({ role: 'owner', permissions: { users: true, moderate: true, transfer: true } }, rev);
         return;
       } catch (e) {
+        if(rev!==revision)return;
         if (e.code !== 'permission-denied') throw e;
       }
       const ref = doc(db, V2_COLLECTIONS.invites, emailKey(user.email));
@@ -283,7 +364,7 @@ export async function connect(onState) {
         async (snap) => {
           if (rev !== revision) return;
           if (snap.metadata.fromCache) {
-            setMember(null, rev);
+            if(!member)setMember(null, rev);
             return;
           }
           const m = snap.exists() ? {...snap.data(),publicMap:false} : {role:'viewer', publicMap:true, permissions:{add:false,edit:false}};
@@ -304,14 +385,16 @@ export async function connect(onState) {
           }
         },
         (e) => {
+          if(rev!==revision)return;
           setMember({ role: 'blocked' }, rev);
-          state.error = e.message;
+          state.error = explain(e);
           emit();
         },
       );
     } catch (e) {
+      if(rev!==revision)return;
       setMember({ role: 'blocked' }, rev);
-      state.error = e.message;
+      state.error = explain(e);
       emit();
     }
   });
@@ -329,7 +412,7 @@ export async function signIn() {
 }
 export async function logOut() {
   revision++;
-  clear();
+  clear();forgetCache(current?.uid);
   accessUnsub?.();
   accessUnsub = null;
   current = null;

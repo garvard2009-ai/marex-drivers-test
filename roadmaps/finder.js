@@ -1,5 +1,5 @@
 import {LAYERS,clearNoteMarkup,splitAddressNote,formatCoordinates,distance,validCoordinates} from './core.js?v=road2';
-import {localCity,cityIndex,cityPrefix,inKontich} from './cities.js?v=roadcities5';
+import {localCity,cityIndex,cityPrefix,inKontich} from './cities.js?v=rm11';
 
 export function pair(input){
  let s=String(input??'').trim().replace(/−/g,'-');

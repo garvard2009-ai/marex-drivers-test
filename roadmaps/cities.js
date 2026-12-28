@@ -1,3 +1,4 @@
+import {geoFetch} from './services.js?v=1';
 // Source https://github.com/miambe/Municipalities-in-Belgium/blob/master/geojson/2550.geojson
 /* MIT License
 
@@ -58,7 +59,7 @@ const cache=new Map();
 async function request(path,params,apiKey,signal){
  const url=new URL('https://api.geoapify.com/'+path);
  url.search=new URLSearchParams({...params,apiKey});
- const res=await fetch(url,{signal,credentials:'omit',referrerPolicy:'strict-origin-when-cross-origin'});
+ const res=await geoFetch(url,{signal,credentials:'omit',referrerPolicy:'strict-origin-when-cross-origin'});
  if(!res.ok)throw Error(res.status===429?'Лимит поиска городов исчерпан.':'Не удалось получить границу города.');
  return res.json();
 }

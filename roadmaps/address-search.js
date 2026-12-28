@@ -1,3 +1,4 @@
+import {geoFetch} from './services.js?v=1';
 const cache=new Map();
 let available=0;
 
@@ -25,7 +26,7 @@ export async function searchAddress(text,key,signal){
  available=Date.now()+1500;
  const url=new URL(key?'https://api.geoapify.com/v1/geocode/search':'https://photon.komoot.io/api/');
  url.search=new URLSearchParams(key?{text:q,apiKey:key,format:'geojson',limit:6}:{q,limit:6});
- const r=await fetch(url,{signal,credentials:'omit',referrerPolicy:key?'strict-origin-when-cross-origin':'no-referrer'});
+ const r=await (key?geoFetch:fetch)(url,{signal,credentials:'omit',referrerPolicy:key?'strict-origin-when-cross-origin':'no-referrer'});
  if(r.status===429){available=Date.now()+60000;throw Error('Лимит поиска. Попробуйте через минуту.')}
  if(!r.ok)throw Error('Поиск недоступен. Выберите место на карте или введите координаты.');
  const results=(await r.json()).features?.map(x=>decodePlace(x,provider)).filter(Boolean)||[];
