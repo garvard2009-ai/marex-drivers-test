@@ -1,5 +1,5 @@
 // Independent map workspace. Every edit still goes through the normal point form.
-export function exploreView({root,leaflet,tiles,searchBox,layers,getItems,position,esc,label,place,summary,details,share,resolve,changed,hint,isCity,notify,locate,allowed,rights,edit,add,placePin,glyph,visit,favoritesButton,visitButton,memory}){
+export function exploreView({root,trip,leaflet,tiles,searchBox,layers,getItems,position,esc,label,place,summary,details,share,resolve,changed,hint,isCity,notify,locate,allowed,rights,edit,add,placePin,glyph,visit,favoritesButton,visitButton,memory}){
  let placing=false,awaitingId='',gpsToken=0;
  let observer,map,pins,chosen='',rows=[],layer=memory?.layers?new Set(memory.layers):null,value=memory?.query||'',limit=8,focusIndex=-1,closed=false,me=position;
  root.innerHTML='<section class="near-shell explorer"><div id="map" class="map-box">Загружаем карту…</div>'+
@@ -70,9 +70,9 @@ export function exploreView({root,leaflet,tiles,searchBox,layers,getItems,positi
    if(center)visit(id);chosen=id;closeList();field.blur();card.hidden=false;
    const c=p.content;
    card.innerHTML='<div class="near-card"><div class="near-card-head"><div class="fill"><strong>'+esc(c.name)+'</strong><small>'+esc(place(p,value))+'</small></div>'+favoritesButton(id)+'<button class="modal-close" aria-label="Закрыть">×</button></div>'+
-     '<p class="tiny">'+esc(summary(p))+'</p>'+visitButton(p)+'<div class="exp-actions"><a class="primary" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/dir/?api=1&amp;destination='+encodeURIComponent(c.lat+','+c.lng)+'">Маршрут</a><button class="ghost">Описание</button>'+(allowed()?'<button class="ghost">Поделиться</button>':'')+'</div></div>';
+     '<p class="tiny">'+esc(summary(p))+'</p>'+visitButton(p)+trip(p)+'<div class="exp-actions"><button class="ghost">Подробнее</button></div></div>';
    card.querySelector('.modal-close').onclick=()=>{hideCard();paint()};
-   const buttons=card.querySelectorAll('.exp-actions .ghost');buttons[0].onclick=()=>details(id);if(buttons[1])buttons[1].onclick=()=>share(p);
+   card.querySelector('.exp-actions .ghost').onclick=()=>details(id);
    if(rights().edit){
      const change=document.createElement('button');change.className='ghost edit-place';
      change.textContent=rights().publish?'Изменить':'Предложить правку';

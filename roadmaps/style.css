@@ -1573,3 +1573,10 @@ dialog.viewer{margin:auto;padding:0;width:fit-content;background:#070c1e}
 #coord-status button,#coord-confirm,#coord-reset{min-height:42px;padding:8px 11px;font-size:14px;white-space:normal}
 #coord-confirm{margin-top:4px}
 #coord-reset{display:block;margin:auto}
+.trip{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}
+.trip>*{flex:1 1 auto;min-width:0;display:grid;place-items:center;min-height:42px;font-size:clamp(12px,3.35vw,14px);padding:7px 5px;text-decoration:none}
+.nav-sheet{width:min(92vw,390px);border:0;border-radius:22px;padding:18px;color:var(--text);background:var(--surface)}
+.nav-sheet a{text-decoration:none;display:block;text-align:center}
+.nav-sheet::backdrop{background:#101a3377}
+.clarify{border-inline-start:4px solid #ec9416;font-size:14px}
+.clarify p{margin:5px 0 9px}

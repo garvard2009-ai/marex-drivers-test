@@ -1,8 +1,9 @@
+import {tripButtons,tripAction,navChoices,navigators} from './navigation.js?v=12';
 import {monitor,count,explain,geoLimit,usage} from './services.js?v=1';
 import {duplicates,localList,permit,gpsPosition,checkVisit} from './driver-tools.js?v=rm11';
 import {gaps,activity,week,picture,publishContent} from './road.js?v=rm11';
 import {searchAddress,clearAddressSearch} from './address-search.js?v=rm11';
-import {exploreView} from './explore.js?v=road3';
+import {exploreView} from './explore.js?v=12';
 import names from './gazetteer.js?v=roadcities4';
 import {lookup,pair,fold} from './finder.js?v=rm11';
 import {belgianName,cityTest,cityPrefix,inKontich,localCity,cityOptions,cityShape} from './cities.js?v=rm11';
@@ -401,20 +402,27 @@ function connection(){
 }
 window.addEventListener('offline',connection);
 window.addEventListener('online',()=>{connection();if(page==='explore')explorer?.reloadTiles()});
+function clarification(p){
+ const missing=gaps(p.content);
+ if(!missing.length)return '';
+ const pending=state.requests.some(x=>x.status==='pending'&&x.pointId===p.id);
+ return '<section class="card pad clarify"><strong>Нужно уточнить · '+missing.length+'</strong><p>'+esc(missing.join(' · '))+'</p>'+
+ (pending?'<small>На проверке</small>':R().edit?'<button class="ghost wide" data-edit="'+esc(p.id)+'">Дополнить информацию</button>':'')+'</section>';
+}
 function taskRows(){
  return state.points.filter(p=>gaps(p.content).length).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));
 }
 function taskPage(){
  const rows=taskRows().filter(p=>!taskGPS||distance(taskGPS,p.content)<=taskKm);
  if(taskGPS)rows.sort((a,b)=>distance(taskGPS,a.content)-distance(taskGPS,b.content));
- const filter='<div class="task-filter"><button data-task-locate class="ghost">'+(taskGPS?'◎ Обновить GPS':'◎ Задания рядом')+'</button>'+(taskGPS?[5,10,25].map(n=>'<button aria-pressed="'+(n===taskKm)+'" data-task-km="'+n+'">'+n+' км</button>').join('')+'<button data-all-tasks>Все</button>':'')+'</div>';
- return '<h1>Уточнить данные · '+rows.length+'</h1>'+filter+'<p class="subtitle">Только новые точки. Укажите то, что знаете. После заполнения всех полей задание закроется.</p>'+
+ const filter='<div class="task-filter"><button data-task-locate class="ghost">'+(taskGPS?'◎ Обновить GPS':'◎ Уточнить рядом')+'</button>'+(taskGPS?[5,10,25].map(n=>'<button aria-pressed="'+(n===taskKm)+'" data-task-km="'+n+'">'+n+' км</button>').join('')+'<button data-all-tasks>Все</button>':'')+'</div>';
+ return '<h1>Нужно уточнить · '+rows.length+'</h1>'+filter+'<p class="subtitle">Можно ответить на один вопрос. Остальные останутся для других водителей.</p>'+
  (rows.map(p=>{
  const pending=state.requests.some(r=>r.pointId===p.id&&r.status==='pending');
  return '<section class="card pad task"><button class="row wide" data-point="'+esc(p.id)+'">'+mark(layer(p.content.category))+'<span class="fill"><strong>'+esc(p.content.name)+'</strong><small>'+esc(titleOf(p.content.category))+'</small><small>'+(taskGPS?fmtDist(distance(taskGPS,p.content))+' · ':'')+esc(gaps(p.content).join(' · '))+'</small></span></button><div class="task-actions">'+
- (pending?'<small>На проверке</small>':R().edit?'<button class="primary" data-edit="'+esc(p.id)+'">Дополнить</button>':'')+
+ (pending?'<small>На проверке</small>':R().edit?'<button class="primary" data-edit="'+esc(p.id)+'">Дополнить информацию</button>':'')+
  (R().manager&&R().publish?'<button class="ghost" data-dismiss="'+esc(p.id)+'">Больше не спрашивать</button>':'')+'</div></section>'
- }).join('')||'<div class="card empty">Открытых заданий нет</div>');
+ }).join('')||'<div class="card empty">Все данные уточнены</div>');
 }
 function layerPage(){
  return '<div class="request-head"><h1>Слои</h1>'+(R().owner?'<button class="blue" data-action="layers">Настроить</button>':'')+'</div><div class="card">'+LAYERS.map(l=>'<button class="row" data-layer="'+esc(l.name)+'">'+mark(l)+'<span class="fill"><strong>'+esc(l.title||l.name)+'</strong></span><small>'+state.points.filter(p=>p.content.category===l.name).length+'</small><span class="arrow">›</span></button>').join('')+'</div>';
@@ -431,7 +439,7 @@ function home(){
  row('★','Избранное','','stars','<small>'+savedPoints('stars').length+'</small>')+
  row('◷','Недавно открытые','','opened')+
  row('▱','Слои','','layerPage','<small>'+LAYERS.length+'</small>')+
- row('✓','Задания','','tasks','<span class="badge">'+t+'</span>')+
+ row('✓','Нужно уточнить','','tasks','<span class="badge">'+t+'</span>')+
  (R().moderate?row('↳','На проверку','','moderation','<span class="badge">'+pending+'</span>'):R().write?row('↳','Мои заявки','','mine','<span class="badge">'+pending+'</span>'):'')+
  (R().manager?row('♛','Админ-кабинет','','admin'):'')+
  '</div>'+(R().add?'<button id="add-tab" class="road-plus" data-nav="add" aria-label="Добавить точку">＋</button>':'');
@@ -824,7 +832,7 @@ function details(id) {
       (d !== null ? ' · ' + fmtDist(d) : '') +
       '</small></div>'+favoritesButton(id)+'</div>'+visitButton(p)+'<button class="blue" data-action="copyCoords">' +
       esc(formatCoordinates(c)) +
-      ' ⧉</button>'+photoGrid(c)+'<div class="split route-tools"><button class="ghost" data-show-map="'+esc(id)+'">На карте</button><a class="primary wide detail-route" rel="noopener noreferrer" target="_blank" href="https://www.google.com/maps/dir/?api=1&amp;destination='+encodeURIComponent(c.lat+','+c.lng)+'">Маршрут ↗</a></div>'+
+      ' ⧉</button><button class="blue" data-show-map="'+esc(id)+'">На карте</button>'+tripButtons(p,R(),state.user.uid,esc)+clarification(p)+photoGrid(c)+
       (rows ? '<div class="card pad facts">' + rows + '</div>' : '') +
       '<div class="section-title">Примечание</div><div class="card pad list-note">' +
       esc(clearNoteMarkup(parsed.note) || 'Нет текстового примечания') +
@@ -838,7 +846,7 @@ function details(id) {
       ) +
       labelData('Обновлено', fmtDate(p.updatedAt)) +
       labelData('Версия', String(p.version)) +
-      '</div></details><div class="stack" style="margin-top:11px"><div class="split"><button class="ghost" data-action="copyCoords">Координаты</button><button class="ghost" data-action="copyDescription">Описание</button></div><button class="secondary wide" data-action="share">Поделиться</button><div class="split"><button class="ghost" data-action="sharePos">Отправить координаты</button><button class="ghost" data-action="shareNote">Отправить описание</button></div><button class="ghost wide" data-history="' +
+      '</div></details><div class="stack" style="margin-top:11px"><details><summary>Описание и полная карточка</summary><div class="stack"><button class="ghost" data-action="copyDescription">Скопировать описание</button><button class="ghost" data-action="shareNote">Отправить описание</button><button class="ghost" data-action="share">Отправить всю карточку</button></div></details><button class="ghost wide" data-history="' +
       esc(p.id) +
       '">История изменений</button>' +
       (R().edit
@@ -854,7 +862,7 @@ function details(id) {
       '</div>',
   );
   modalPoint = p; notePhotos=photos;
-  const share=$('#dialog [data-action=share]');if(share&&R().share) $('.route-tools').after(share);
+
   if (!R().copy)
     document.querySelectorAll('#dialog [data-action^=copy]').forEach((x) => {
       if (x.dataset.action === 'copyCoords' && x.classList.contains('blue')) {
@@ -1522,7 +1530,7 @@ function settings() {
     esc(state.member.publicMap?'Общедоступная карта':ROLE_LABEL[state.member.role]) +
     '</span></div><p class="tiny">' +
     esc(state.user?.email || '') +
-    '</p></div><div class="section-title">Тема</div><div class="card">' +
+    '</p></div>'+navChoices(state.user.uid,R().copy)+'<div class="section-title">Тема</div><div class="card">' +
     [
       ['system', 'Системная'],
       ['light', 'Светлая'],
@@ -1712,6 +1720,7 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.disabled) return;
   const d = b.dataset;
+  if(tripAction(d,state,R(),copy,notify,esc))return;
   if(specialAction(d,b))return;
   if (d.layer) {
     listLayer = d.layer;
@@ -1824,7 +1833,7 @@ document.addEventListener('click', (e) => {
   }
   if(d.dismiss&&R().manager&&R().publish){
     const point=state.points.find(p=>p.id===d.dismiss);
-    if(point&&confirm('Больше не создавать задания по этой точке?'))run(async()=>{await backend.dismissTask(point);notify('Задание снято')},b);
+    if(point&&confirm('Больше не спрашивать об этой точке?'))run(async()=>{await backend.dismissTask(point);notify('Уточнение скрыто')},b);
     return;
   }
   if(b.classList.contains('zoom-photo')){
@@ -1979,6 +1988,10 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   const t = e.target;
+  if(t.id==='rm-nav'&&Object.hasOwn(navigators,t.value)){
+    try{localStorage.setItem('rm-nav:'+state.user.uid,t.value);notify('Навигатор сохранён')}catch{notify('Настройка не сохранилась')}
+    return;
+  }
   if(t.id==='near-radius'){radius=Number(t.value);refitNear=true;nearSelected=null;render();}
   else if (t.id === 'near-layer') {
     nearLayer = t.value;nearSelected=null;
@@ -2670,7 +2683,7 @@ const knownCities=new Set(cityNames.map(n=>n.key));
 function mountExplorer(root){
  explorer?.destroy();
  explorer=exploreView({
- root,glyph,visit,favoritesButton,visitButton,memory:mapMemory,leaflet:loadLeaflet,tiles,searchBox,layers:LAYERS,position:pos,esc,details,notify,
+ root,trip:p=>tripButtons(p,R(),state.user.uid,esc),glyph,visit,favoritesButton,visitButton,memory:mapMemory,leaflet:loadLeaflet,tiles,searchBox,layers:LAYERS,position:pos,esc,details,notify,
  rights:R,add:addFromMap,placePin:beginDraft,edit:p=>{if(R().edit)form('',p)},
  locate:v=>{pos=v},allowed:()=>R().share,changed:searchChanged,hint:renderCityHint,isCity:v=>!!currentCity(v),resolve:resolveCity,
  getItems:(value,layer)=>lookup(layer?state.points.filter(p=>layer.has(p.content.category)):state.points,{query:value,city:currentCity(value)}),
