@@ -1376,6 +1376,7 @@ function addressBatchDialog(){
     (geoapifyBrowserKey?'':'<p class="note">Geoapify пока не подключён.</p>')+
     '<div class="field"><label>Размер пакета</label><select id="geo-batch-size"><option value="50">50 точек</option><option value="200">200 точек</option><option value="1500">Все (до 1500)</option></select></div>'+
     '<button class="primary wide" data-action="prepareAddressBatch" '+(!geoapifyBrowserKey||!missing.length?'disabled':'')+'>Подготовить адреса</button><button class="ghost wide" data-action="stopAddressBatch">Остановить</button>'+
+    '<button class="ghost wide" data-action="loadAddressBatch">Загрузить сохранённые предложения JSON</button><input id="geo-batch-file" type="file" accept=".json,application/json" hidden><p class="tiny">При прерывании скачайте предложения, затем загрузите этот файл, чтобы продолжить без повторных запросов. Загрузка файла не меняет базу.</p>'+
     '<p id="geo-batch-progress" class="tiny"></p></div><div id="geo-batch-results"></div>');
   renderAddressBatch();
 }
@@ -1385,6 +1386,28 @@ function renderAddressBatch(){
   el.innerHTML=b.proposals.length?'<div class="card pad"><strong>Предложения ('+b.proposals.length+')</strong><p>Первые 10 из подготовленных адресов. Все значения можно скачать в JSON для проверки.</p>'+
     b.proposals.slice(0,10).map(({p,a})=>labelData(p.content.name,addressText(a))).join('')+
     '<button class="ghost wide" data-action="downloadAddressBatch">Скачать предложения JSON</button><button class="primary wide" data-action="applyAddressBatch">Добавить '+b.proposals.length+' адресов после проверки</button></div>':'';
+}
+async function loadAddressBatch(file){
+  const b=addressBatch;
+  if(busy||!file||!R().owner||!b||b.uid!==state.user?.uid)return;
+  if(file.size>5*1024*1024){notify('Файл предложений слишком большой.');return;}
+  await run(async()=>{
+    const data=JSON.parse(await file.text());
+    if(b!==addressBatch||b.uid!==state.user?.uid||!R().owner)return;
+    if(data?.version!==1||!Array.isArray(data.proposals)||data.proposals.length>5000)throw Error('Это не файл предложений MPoint.');
+    const points=new Map(state.points.map(p=>[p.id,p])),seen=new Set(b.proposals.map(x=>x.p.id));
+    let added=0,skipped=0;
+    for(const entry of data.proposals){
+      const p=points.get(entry?.id);
+      if(!p||seen.has(p.id)||p.version!==entry.version||addressText(splitAddressNote(p.content.notes).address)||!entry.address||typeof entry.address!=='object'){skipped++;continue;}
+      const a=Object.fromEntries(ADDRESS_FIELDS.map(([key])=>[key,typeof entry.address[key]==='string'?entry.address[key].replace(/[\r\n]/g,' ').trim().slice(0,350):'']));
+      if(!addressText(a)){skipped++;continue;}
+      a.source='Geoapify';a.status='Требует проверки';
+      b.proposals.push({p,a});seen.add(p.id);added++;
+    }
+    b.done=b.proposals.length;b.total=b.proposals.length;renderAddressBatch();
+    notify('Восстановлено: '+added+'; пропущено: '+skipped+'. База не изменена.');
+  });
 }
 async function prepareAddressBatch(button){
   if(!R().owner||!geoapifyBrowserKey||!addressBatch||addressBatch.uid!==state.user?.uid)return;
@@ -1669,6 +1692,7 @@ document.addEventListener('click', (e) => {
   if (!R().active) return;
   if(a==='addressBatch'&&R().owner){addressBatchDialog();return;}
   if(a==='prepareAddressBatch'){prepareAddressBatch(b);return;}
+  if(a==='loadAddressBatch'&&R().owner&&!busy){$('#geo-batch-file')?.click();return;}
   if(a==='stopAddressBatch'){addressBatchStop=true;return;}
   if(a==='downloadAddressBatch'&&R().owner&&addressBatch?.uid===state.user?.uid){download(JSON.stringify({version:1,proposals:addressBatch.proposals.map(({p,a})=>({id:p.id,version:p.version,address:a})),errors:addressBatch.errors},null,2),'mpoint-address-proposals.json','application/json');return;}
   if(a==='applyAddressBatch'){applyAddressBatch(b);return;}
@@ -1798,6 +1822,8 @@ document.addEventListener('change', (e) => {
   } else if (t.id === 'points-layer') {
     listLayer = t.value;
     render();
+  } else if (t.id === 'geo-batch-file') {
+    const file=t.files?.[0];t.value='';loadAddressBatch(file);
   } else if (t.id === 'file-input') {
     importFile(t.files[0]);
     t.value = '';
