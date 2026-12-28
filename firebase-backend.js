@@ -1,4 +1,4 @@
-import { applyLayers } from './core.js?v=mpoint3';
+import { applyLayers } from './core.js?v=mpoint4';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js';
 import {
   getAuth,
@@ -38,7 +38,7 @@ import {
   validId,
   id,
   contentEquals,
-} from './core.js?v=mpoint3';
+} from './core.js?v=mpoint4';
 let auth,
   db,
   current = null,
