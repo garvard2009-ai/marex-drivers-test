@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#111827" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="RoadMaps" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <title>RoadMaps · Карта водителя</title>
+    <link rel="manifest" crossorigin="use-credentials" href="./manifest.webmanifest?v=road5" />
+    <link rel="icon" sizes="16x16 32x32 48x48" href="./favicon.ico" />
+    <link rel="icon" sizes="16x16" href="./favicon-16.png" />
+    <link rel="icon" sizes="32x32" href="./favicon-32.png" />
+    <link rel="icon" sizes="48x48" href="./favicon-48.png" />
+    <link rel="icon" sizes="96x96" href="./favicon-96.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <link rel="stylesheet" href="./style.css?v=road4" />
+  </head>
+  <body>
+    <main id="login">
+      <div class="login-brand">
+        <span class="brand">RoadMaps</span>
+        <p>КАРТА ВОДИТЕЛЯ</p>
+      </div>
+      <div class="login-card">
+        <p id="login-message">Подключение защищённого приложения…</p>
+        <div id="login-actions">
+          <button class="primary" id="google" disabled>
+            <span class="google-g">G</span> Войти через Google
+          </button>
+        </div>
+        <p class="tiny">Просмотр доступен всем после входа. Права на изменения выдаёт администратор.</p>
+      </div>
+
+    </main>
+    <div id="workspace" hidden>
+      <header class="topbar">
+        <button id="back" data-action="back" hidden>‹ Назад</button>
+        <div><span class="brand">RoadMaps</span><span class="brand-sub">КАРТА ВОДИТЕЛЯ</span></div>
+        <button id="profile" class="avatar" data-nav="settings" aria-label="Профиль и настройки" title="Профиль и настройки">Я</button>
+      </header>
+      <div id="network-state" role="status" hidden></div>
+      <div id="mode-banner" hidden></div>
+      <main id="screen" aria-live="polite"></main>
+      
+    </div>
+    <dialog id="dialog"><div id="dialog-content"></div></dialog>
+    <div id="toast" role="status"></div>
+    <noscript>Включите JavaScript для работы приложения.</noscript>
+    <script type="module" src="./app.js?v=road4"></script>
+  </body>
+</html>

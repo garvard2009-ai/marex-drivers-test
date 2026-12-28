@@ -1,0 +1,79 @@
+const CACHE = 'roadmaps-app-shell-20261228-road-6',
+  SHELL = [
+    './driver-tools.js?v=road2',
+    './index.html',
+    './locations.kml',
+    './road.js?v=road2',
+    './style.css?v=road4',
+    './app.js?v=road4',
+    './mymaps.js?v=road2',
+    './cities.js?v=roadcities5',
+    './gazetteer.js?v=roadcities4',
+    './explore.js?v=road3',
+    './address-search.js?v=road2',
+    './finder.js?v=road2',
+    './core.js?v=road2',
+    './firebase-backend.js?v=road2',
+    './firebase-config.js',
+    './manifest.webmanifest?v=road5',
+    './favicon.ico',
+    './favicon-16.png',
+    './favicon-32.png',
+    './favicon-48.png',
+    './favicon-96.png',
+    './apple-touch-icon.png',
+    './astra.webp',
+    './geo-config.js?v=roadcities4',
+    './road-192.png?v=road2',
+    './road-512.png?v=road2',
+    './leaflet.js',
+    './leaflet.css',
+  ];
+const root = new URL(self.registration.scope),
+  assets = new Set(SHELL.map((x) => new URL(x, root).href));
+self.addEventListener('install', (e) =>
+  e.waitUntil(
+    caches
+      .open(CACHE)
+      .then((c) => c.addAll(SHELL))
+      .then(() => self.skipWaiting()),
+  ),
+);
+self.addEventListener('activate', (e) =>
+  e.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith('roadmaps-app-shell-') && k !== CACHE)
+            .map((k) => caches.delete(k)),
+        ),
+      )
+      .then(() => self.clients.claim()),
+  ),
+);
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET') return;
+  const u = new URL(e.request.url);
+  if (u.origin !== root.origin || !u.pathname.startsWith(root.pathname) || u.pathname.includes('/__/auth/'))
+    return;
+  if (e.request.mode === 'navigate')
+    e.respondWith(
+      fetch(e.request, {cache:'no-cache'}).then(r=>{if(r.status>=500)throw Error();return r}).catch(() =>
+        caches
+          .open(CACHE)
+          .then((c) => c.match('./index.html'))
+          .then((r) => r || Response.error()),
+      ),
+    );
+  else if (assets.has(u.href))
+    e.respondWith(
+      fetch(e.request, {cache:'no-cache'}).then(r=>{if(r.status>=500)throw Error();return r}).catch(() =>
+        caches
+          .open(CACHE)
+          .then((c) => c.match(e.request))
+          .then((r) => r || Response.error()),
+      ),
+    );
+});
