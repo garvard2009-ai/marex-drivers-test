@@ -1,5 +1,6 @@
-import {publishContent} from './road.js?v=road1';
-import { applyLayers } from './core.js?v=road1';
+import {permit} from './driver-tools.js?v=road2';
+import {publishContent} from './road.js?v=road2';
+import { applyLayers } from './core.js?v=road2';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js';
 import {
   getAuth,
@@ -39,7 +40,7 @@ import {
   validId,
   id,
   contentEquals,
-} from './core.js?v=road1';
+} from './core.js?v=road2';
 let auth,
   db,
   current = null,
@@ -190,7 +191,7 @@ function setMember(m, rev) {
   subscribe('points', coll('points'), mapPoint, rev);
   subscribe(
     'requests',
-    r.manager
+    (r.moderate||r.stats||r.owner)
       ? coll('requests')
       : query(coll('requests'), where('authorEmail', '==', emailKey(current.email))),
     mapRequest,
@@ -202,7 +203,7 @@ function setMember(m, rev) {
     mapHistory,
     rev,
   );
-  if (r.manager) subscribe('invites', coll('invites'), mapInvite, rev);
+  if (r.users) subscribe('invites', coll('invites'), mapInvite, rev);
   if (r.transfer) subscribe('unlocated', coll('unlocated'), (s) => s.data().raw, rev);
 }
 export async function connect(onState) {
@@ -497,8 +498,7 @@ export async function setInvite(email, role, permissions) {
     const ir = ref('invites', email),
       s = await tx.get(ir),
       old = s.exists() ? s.data() : {};
-    if (!rights(member).owner && (role === 'admin' || old.role === 'admin'))
-      throw Error('Только владелец назначает администраторов');
+    permit(member,current.email,email,old.role,role);
     const p = rights(member).owner
       ? { ...emptyPerm(), ...permissions }
       : { ...(old.permissions || emptyPerm()), until: permissions.until };
@@ -516,7 +516,11 @@ export async function setInvite(email, role, permissions) {
 }
 export async function removeInvite(email) {
   requireRight('users');
-  await deleteDoc(ref('invites', emailKey(email)));
+  await runTransaction(db,async tx=>{
+    const ir=ref('invites',emailKey(email)),snap=await tx.get(ir);
+    permit(member,current.email,email,snap.data()?.role);
+    tx.delete(ir);
+  });
 }
 export async function importPoints(points, unlocated, onProgress = () => {}) {
   requireRight('transfer');

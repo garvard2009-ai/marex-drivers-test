@@ -1,4 +1,4 @@
-import {hasHours,isLoading,categoryFields} from './core.js?v=road1';
+import {hasHours,isLoading,categoryFields} from './core.js?v=road2';
 export function gaps(c){
  if(!c.roadNew||c.taskMuted||!hasHours(c.category))return [];
  const missing=categoryFields(c.category).filter(k=>!['yes','no'].includes(c.facilityStatus?.[k]));

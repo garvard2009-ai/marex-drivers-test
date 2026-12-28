@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import {blankContent,normalizePoint,composeAddressNote} from './core.js?v=road1';
-import {lookup,pair} from './finder.js?v=road1';
+import {blankContent,normalizePoint,composeAddressNote} from './core.js?v=road2';
+import {lookup,pair} from './finder.js?v=road2';
 import {cityTest} from './cities.js?v=mpoint5';
-import {mapsKML,mapsCSV,recognize,applySuggestions} from './mymaps.js?v=road1';
+import {mapsKML,mapsCSV,recognize,applySuggestions} from './mymaps.js?v=road2';
 const sample=(id,lat,lng,notes='')=>normalizePoint({id,authorEmail:'not-for-map@example.org',content:{...blankContent(),name:'Logistics Nord',lat,lng,notes}});
 const a=sample('1',51.13,4.445,'Есть туалет, душа нет. Стоянка 20 евро. Wi-Fi вроде есть.');
 const b=sample('2',51.081,4.445,'Kontich');
@@ -26,7 +26,7 @@ for(const fn of [mapsCSV,mapsKML]){
  assert(value.includes('Łódź')&&!value.includes('not-for-map'));
  assert.throws(()=>fn([a,a]));
 }
-import {decodePlace} from './address-search.js?v=road1';
+import {decodePlace} from './address-search.js?v=road2';
 import {osmGeometry} from './cities.js?v=mpoint5';
 const firm=sample('firm',52,8);
 firm.content.name='Convest';
@@ -41,7 +41,7 @@ assert(cityTest(osmGeometry(rel))({lat:.5,lng:.5}));
 rel.members.pop();assert.throws(()=>osmGeometry(rel));
 console.log('PASS');
 
-import {gaps,activity,week,publishContent} from './road.js?v=road1';
+import {gaps,activity,week,publishContent} from './road.js?v=road2';
 const freight={...a.content,category:'Загрузка тент'};
 assert.deepEqual(gaps(publishContent(freight,a.content)),[]);
 const fresh=publishContent(freight);
@@ -57,3 +57,21 @@ const photo={...a,content:{...a.content,photos:['data:image/jpeg;base64,/9j/AAAA
 for(const fn of [mapsCSV,mapsKML])assert(!fn([photo]).includes('data:image/'));
 assert.throws(()=>normalizePoint({...a,content:{...a.content,photos:['javascript:invalid']}}));
 console.log('RoadMaps checks passed');
+import {duplicates,checkVisit,permit} from './driver-tools.js?v=road2';
+import {rights} from './core.js?v=road2';
+const chief={role:'owner'},delegate={role:'admin',permissions:{users:true,stats:false,moderate:false}};
+assert.equal(permit(chief,'me@example.org','Admin@example.org',null,'admin'),'admin@example.org');
+for(const [self,existing,requested] of [['me@example.org','admin','blocked'],['other@example.org','admin',undefined],['other@example.org','owner','blocked'],['other@example.org','viewer','admin']]){
+ assert.throws(()=>permit(delegate,'me@example.org',self,existing,requested));
+}
+assert(!rights(delegate).stats&&!rights(delegate).moderate&&rights(delegate).users);
+assert(!rights({role:'blocked',permissions:{add:true}}).active);
+assert(!rights({role:'contributor',permissions:{until:Date.now()+10000}}).active);
+assert.equal(duplicates([a,b],a.content).length,1);
+assert.equal(duplicates([a,b],a.content,a.id).length,0);
+const here={lat:a.content.lat,lng:a.content.lng,accuracy:10};
+const checked=checkVisit(a.content,here);assert(checked.checkedAt&&!checked.accuracy);
+assert.throws(()=>checkVisit(checked,here));
+assert.throws(()=>checkVisit(b.content,here));
+assert.throws(()=>checkVisit(a.content,{...here,accuracy:120}));
+console.log('Roles, GPS confirmation and duplicates passed');

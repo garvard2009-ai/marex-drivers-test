@@ -33,7 +33,7 @@ export const CURRENCIES = [
 export const RADII = [5, 10, 25, 50, 100];
 export const PERMISSIONS = ['users', 'moderate', 'transfer'];
 export const ROLE_LABEL = {
-  owner: 'Владелец',
+  owner: 'Суперадминистратор',
   admin: 'Администратор',
   contributor: 'Водитель',
   viewer: 'Только просмотр',
@@ -173,6 +173,7 @@ export function normalizeContent(input, { imported = false } = {}) {
   const parkingCurrency = CURRENCIES.includes(input.parkingCurrency) ? input.parkingCurrency : 'EUR',
     time = (x) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(x ?? '')) ? String(x) : '');
   return {
+    ...(typeof input.checkedAt==='string'&&Number.isFinite(Date.parse(input.checkedAt))?{checkedAt:new Date(input.checkedAt).toISOString()}:{}),
     ...(input.photos?.length?{photos:[...input.photos]}:{}),
     ...(input.roadNew===true?{roadNew:true}:{}),
     ...(input.taskMuted===true?{taskMuted:true}:{}),
@@ -435,6 +436,7 @@ export function diffContent(a, b) {
     referenceRequired: 'Референс-номер',
   };
   const out = [];
+  if(a?.checkedAt!==b?.checkedAt)out.push({label:'Подтверждение места',before:a?.checkedAt,after:b?.checkedAt});
   if(JSON.stringify(a?.photos||[])!==JSON.stringify(b?.photos||[]))out.push({label:'Фотографии',before:String(a?.photos?.length||0),after:String(b?.photos?.length||0)});
   if(!!a?.taskMuted!==!!b?.taskMuted)out.push({label:'Задание',before:'Активно',after:'Закрыто'});
   for (const k of CONTENT_KEYS) {

@@ -1534,3 +1534,26 @@ dialog.viewer{margin:auto;padding:0;width:fit-content;background:#070c1e}
 #workspace .explorer:has(#city-hint:not(:empty)) .road-picker{top:110px;max-height:calc(100% - 135px)}
 #screen .home-find:focus-within~.road-plus{visibility:hidden}
 #dialog #road-gallery,.road-picker,.road-chips{min-width:0}
+#network-state{font-size:12px;background:var(--blueSoft);padding:5px 12px;text-align:center;color:var(--blue);font-weight:550}
+#workspace:has(#network-state:not([hidden])) .explorer{height:calc(100dvh - 76px - env(safe-area-inset-top))}
+#workspace #back{min-height:40px;color:var(--blue);font-size:14px;white-space:nowrap}
+#workspace .topbar>div{grid-row:1}
+#workspace #profile{grid-column:3;grid-row:1}
+.star-action{display:grid;place-items:center;min-height:42px;width:40px;font-size:27px;color:var(--blue);flex:none;padding:0}
+.star-action[aria-pressed=true]{color:#ce7300}
+.detail-head .star-action{margin-left:auto}
+.check-row{display:flex;align-items:center;gap:8px;margin:6px 0}
+.check-row:empty{display:none}
+.check-row small{color:var(--muted);font-size:12px}
+.check-row .ghost{padding:7px 12px;min-height:39px;font-size:14px;flex-shrink:0;background:var(--blueSoft);color:var(--blue)}
+.task-filter{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
+.task-filter button{min-height:40px;padding:5px 11px;background:var(--surface);border:1px solid var(--line);border-radius:24px;font-weight:550;font-size:14px}
+.task-filter [aria-pressed=true]{background:#145dc4;color:white}
+#invite-form .checkbox-row{display:flex;align-items:center;min-height:43px;gap:10px;font-size:14px;border-bottom:1px solid var(--line)}
+#invite-form input[type=checkbox]{width:21px;height:21px;accent-color:var(--blue)}
+#user-filter{margin-bottom:9px}
+#user-rows .row strong,#user-rows .row small{white-space:normal;overflow-wrap:anywhere}
+#dialog .detail-head{display:flex;align-items:center}
+#dialog .detail-head>div{flex:1}
+#workspace .road-menu .row{min-height:52px}
+#workspace .explorer .exp-place .near-card .near-card-head{gap:4px}
