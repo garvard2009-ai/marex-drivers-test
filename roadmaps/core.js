@@ -1,3 +1,4 @@
+import {normalizeAnswers,questions,display,answer} from './fields.js?v=13';
 export const LAYERS = [
   ['Парковки', '🅿', '#2563eb'],
   ['Парковки Jenty', '🅿', '#7c3aed'],
@@ -71,7 +72,6 @@ export function applyLayers(entries) {
   if (
     !Array.isArray(rows) ||
     !rows.length ||
-    rows.length > 10 ||
     new Set(rows.map((r) => r.key)).size !== rows.length ||
     rows.some((r) => !r.key || typeof r.title !== 'string' || !r.title.trim())
   )
@@ -79,10 +79,14 @@ export function applyLayers(entries) {
   LAYERS.splice(
     0,
     LAYERS.length,
-    ...rows.map(({ key, title, image }) => ({
+    ...rows.map(({ key, title, image,icon,color,fields,rules,archived }) => ({
       ...(validImage(image,true)?{image}:{}),
       ...(base.find((l) => l.name === key) || { name: key, icon: '◆', color: '#386ddc' }),
       title,
+      ...(typeof color==='string'&&/^#[a-fA-F0-9]{6}$/.test(color)?{color}:{}),
+      ...(typeof icon==='string'&&icon&&!/[<>&"']/.test(icon)?{icon:icon.slice(0,8)}:{}),
+      fields:Array.isArray(fields)?fields.filter(f=>f&&/^f_[a-zA-Z0-9_-]+$/.test(f.id)&&typeof f.title==='string'&&Array.isArray(f.options)):[],
+      rules:rules||{},archived:archived===true,
     })),
   );
   LAYER_NAMES.splice(0, LAYER_NAMES.length, ...LAYERS.map((l) => l.name));
@@ -176,6 +180,8 @@ export function normalizeContent(input, { imported = false } = {}) {
     ...(typeof input.checkedAt==='string'&&Number.isFinite(Date.parse(input.checkedAt))?{checkedAt:new Date(input.checkedAt).toISOString()}:{}),
     ...(input.photos?.length?{photos:[...input.photos]}:{}),
     ...(input.roadNew===true?{roadNew:true}:{}),
+    ...(input.answers&&Object.keys(input.answers).length?{answers:normalizeAnswers(input.answers)}:{}),
+    ...(Array.isArray(input.mutedFields)&&input.mutedFields.length?{mutedFields:input.mutedFields.filter(x=>typeof x==='string'&&x.length<100)}:{}),
     ...(input.taskMuted===true?{taskMuted:true}:{}),
     name,
     category,
@@ -416,6 +422,9 @@ export function description(c, { coordinates = false } = {}) {
     out.push(
       'Референс-номер: ' + { yes: 'нужен', no: 'не нужен', unknown: 'неизвестно' }[c.referenceRequired],
     );
+  for(const f of LAYERS.find(l=>l.name===c.category)?.fields||[]){
+    const value=answer(c,f);if(!f.archived&&value)out.push(f.title+': '+display(f,value));
+  }
   const {address,note}=splitAddressNote(c.notes);
   if(address.city)out.push(address.city);
   if (note) out.push('Примечание: ' + clearNoteMarkup(note));
@@ -436,9 +445,13 @@ export function diffContent(a, b) {
     referenceRequired: 'Референс-номер',
   };
   const out = [];
+  for(const f of LAYERS.find(l=>l.name===b?.category)?.fields||[]){
+    const before=display(f,answer(a||{},f)),after=display(f,answer(b||{},f));
+    if(before!==after)out.push({label:f.title,before,after});
+  }
   if(a?.checkedAt!==b?.checkedAt)out.push({label:'Подтверждение места',before:a?.checkedAt,after:b?.checkedAt});
   if(JSON.stringify(a?.photos||[])!==JSON.stringify(b?.photos||[]))out.push({label:'Фотографии',before:String(a?.photos?.length||0),after:String(b?.photos?.length||0)});
-  if(!!a?.taskMuted!==!!b?.taskMuted)out.push({label:'Задание',before:'Активно',after:'Закрыто'});
+  if(!!a?.taskMuted!==!!b?.taskMuted)out.push({label:'Уточнение',before:'Активно',after:'Закрыто'});
   for (const k of CONTENT_KEYS) {
     if (k === 'facilityStatus') {
       for (const f of FACILITIES) {
@@ -507,7 +520,7 @@ export function makeBackup(points, unlocated = []) {
       format: 'marex-map-backup',
       version: 2,
       createdAt: now(),
-      layers: LAYERS.map((l) => ({ key: l.name, title: l.title || l.name, ...(l.image?{image:l.image}:{}) })),
+      layers: LAYERS.map(({name,...l}) => ({...l,key:name,title:l.title||name})),
       points,
       unlocated,
     },

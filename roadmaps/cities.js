@@ -1,4 +1,4 @@
-import {geoFetch} from './services.js?v=1';
+import {geoFetch} from './services.js?v=13';
 // Source https://github.com/miambe/Municipalities-in-Belgium/blob/master/geojson/2550.geojson
 /* MIT License
 

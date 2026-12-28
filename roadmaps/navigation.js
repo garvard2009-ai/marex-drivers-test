@@ -41,7 +41,7 @@ export function tripAction(d,{points,user},r,copy,notify,esc){
      Object.entries(navigators).map(([k,v])=>{const url=routeLink(k,c);return url?'<a class="ghost" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+v+' ↗</a>':''}).join('')+
      (r.copy?'<button value="copy" class="ghost">Копировать для Sygic Truck</button>':'')+'</div><p class="tiny">Проверьте ограничения для грузовика. Выбор по умолчанию доступен в профиле.</p></form>';
    document.body.append(box);box.onclose=()=>box.remove();
-   box.onclick=e=>{if(e.target.closest('a'))box.close();if(e.target.value==='copy'){e.preventDefault();box.close();copy(text)}};
+   box.onclick=e=>{if(e.target.closest('a,button[aria-label]')){if(!e.target.closest('a'))e.preventDefault();box.close()}if(e.target.value==='copy'){e.preventDefault();box.close();copy(text)}};
    box.showModal();
  }
  return true;

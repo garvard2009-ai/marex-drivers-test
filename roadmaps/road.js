@@ -1,19 +1,19 @@
-import {hasHours,isLoading,categoryFields} from './core.js?v=road2';
-export function gaps(c){
- if(!c.roadNew||c.taskMuted||!hasHours(c.category))return [];
- const missing=categoryFields(c.category).filter(k=>!['yes','no'].includes(c.facilityStatus?.[k]));
- if(!c.opens)missing.push('Открытие');
- if(!c.closes)missing.push('Закрытие');
- if(isLoading(c.category)&&!['yes','no'].includes(c.referenceRequired))missing.push('Нужен ли референс');
- return missing;
+import {LAYERS} from './core.js?v=13';
+import {questions,answer} from './fields.js?v=13';
+export function missingFields(c){
+ if(!c.roadNew||c.taskMuted)return [];
+ const l=LAYERS.find(l=>l.name===c.category);
+ if(!l||l.archived)return [];
+ return questions(l).filter(f=>!f.archived&&f.ask&&!c.mutedFields?.includes(f.id)&&!answer(c,f));
 }
+export function gaps(c){return missingFields(c).map(f=>f.title)}
 export function activity(history,who){
  const user=String(who||'').trim().toLowerCase();
  let score=0;
  for(const h of history){
    if(!user||String(h.authorEmail||h.actorEmail||'').toLowerCase()!==user)continue;
    if(!['approve','create','edit'].includes(h.kind)||!h.after)continue;
-   const clean=c=>JSON.stringify({...c,taskMuted:false});
+   const clean=c=>JSON.stringify({...c,taskMuted:false,mutedFields:[]});
    if(h.before&&clean(h.before)===clean(h.after))continue;
    score+=h.before?2:3;
  }
@@ -31,6 +31,7 @@ export function week(points,history,now=Date.now()){
 export function publishContent(input,old){
  const c={...input};
  if(old?.roadNew||!old)c.roadNew=true;else delete c.roadNew;
+ if(old?.mutedFields)c.mutedFields=old.mutedFields;else delete c.mutedFields;
  if(old?.taskMuted)c.taskMuted=true;else delete c.taskMuted;
  return c;
 }

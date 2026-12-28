@@ -1,5 +1,5 @@
-import {distance,rights,validEmail,emailKey} from './core.js?v=road2';
-import {fold} from './finder.js?v=rm11';
+import {distance,rights,validEmail,emailKey} from './core.js?v=13';
+import {fold} from './finder.js?v=13';
 export function duplicates(points,c,except){
  const name=fold(c.name);
  return points.filter(p=>p.id!==except).map(p=>({p,m:distance(c,p.content)*1000}))

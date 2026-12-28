@@ -1,13 +1,15 @@
-import {tripButtons,tripAction,navChoices,navigators} from './navigation.js?v=12';
-import {monitor,count,explain,geoLimit,usage} from './services.js?v=1';
-import {duplicates,localList,permit,gpsPosition,checkVisit} from './driver-tools.js?v=rm11';
-import {gaps,activity,week,picture,publishContent} from './road.js?v=rm11';
-import {searchAddress,clearAddressSearch} from './address-search.js?v=rm11';
-import {exploreView} from './explore.js?v=12';
+import {builder} from './builder.js?v=13';
+import {extended,customForm,readFields,answer,display,questions,input,matches} from './fields.js?v=13';
+import {tripButtons,tripAction,navChoices,navigators} from './navigation.js?v=13';
+import {monitor,count,explain,geoLimit,usage} from './services.js?v=13';
+import {duplicates,localList,permit,gpsPosition,checkVisit} from './driver-tools.js?v=13';
+import {missingFields,gaps,activity,week,picture,publishContent} from './road.js?v=13';
+import {searchAddress,clearAddressSearch} from './address-search.js?v=13';
+import {exploreView} from './explore.js?v=13';
 import names from './gazetteer.js?v=roadcities4';
-import {lookup,pair,fold} from './finder.js?v=rm11';
-import {belgianName,cityTest,cityPrefix,inKontich,localCity,cityOptions,cityShape} from './cities.js?v=rm11';
-import {recognize,showSuggestion,applySuggestions,mapsCSV,mapsKML} from './mymaps.js?v=rm11';
+import {lookup,pair,fold} from './finder.js?v=13';
+import {belgianName,cityTest,cityPrefix,inKontich,localCity,cityOptions,cityShape} from './cities.js?v=13';
+import {recognize,showSuggestion,applySuggestions,mapsCSV,mapsKML} from './mymaps.js?v=13';
 import { firebaseConfig } from './firebase-config.js';
 import { geoapifyBrowserKey } from './geo-config.js?v=roadcities4';
 import {
@@ -41,7 +43,7 @@ import {
   prepareImport,
   contentEquals,
   validImage, splitAddressNote, composeAddressNote, addressText, clearNoteMarkup, notePhotoURLs,
-} from './core.js?v=road2';
+} from './core.js?v=13';
 const parseCoordinates=s=>pair(s)||parseStrict(s);
 const $ = (s) => document.querySelector(s),
   esc = (s) =>
@@ -156,7 +158,7 @@ async function start() {
       renderLogin('Нет подключения к базе.');
       return;
     }
-    backend = await import('./firebase-backend.js?v=rm11');
+    backend = await import('./firebase-backend.js?v=13');
     await backend.connect((s) => {
       const old = state,
         oldRole = JSON.stringify(old.member),
@@ -167,7 +169,7 @@ async function start() {
       const change = old.user?.uid !== s.user?.uid || oldRole !== newRole;
       if (change) {
         if(old.user?.uid!==s.user?.uid||s.member?.publicMap)page='explore';
-        disposeMap();mapMemory=null;taskGPS=null;pos=null;close();clearTimeout(toastTimer);$('#toast').classList.remove('show');$('#toast').textContent='';
+        disposeMap();mapMemory=null;criteria={};taskGPS=null;pos=null;close();clearTimeout(toastTimer);$('#toast').classList.remove('show');$('#toast').textContent='';
         lastReview=[];clearAddressSearch();resetCity();homeValue='';trail = [];
         query = nearQuery = listLayer = nearLayer = '';
 
@@ -347,6 +349,7 @@ function favoritesButton(id){
  return '<button type="button" aria-pressed="'+on+'" data-star="'+esc(id)+'" class="star-action" aria-label="'+(on?'Убрать из избранного':'В избранное')+'">'+(on?'★':'☆')+'</button>';
 }
 function visitButton(p){
+ if(!extended)return "";
  const c=p.content,ago=Date.now()-Date.parse(c.checkedAt);
  const pending=state.requests.some(r=>r.pointId===p.id&&r.status==='pending'&&r.after.checkedAt!==c.checkedAt);
  return '<div class="check-row">'+(R().edit?'<button type="button" class="ghost" data-checkin="'+esc(p.id)+'" '+(pending||ago<86400000?'disabled':'')+'>'+(pending?'На проверке':ago<86400000?'✓ Подтверждено':'◎ Я здесь')+'</button>':'')+
@@ -402,15 +405,22 @@ function connection(){
 }
 window.addEventListener('offline',connection);
 window.addEventListener('online',()=>{connection();if(page==='explore')explorer?.reloadTiles()});
+function clarificationContent(p){
+ return p.imported===false&&Date.parse(p.createdAt)>=Date.parse('2026-12-28T00:00:00+01:00')?{...p.content,roadNew:true}:p.content;
+}
 function clarification(p){
- const missing=gaps(p.content);
+ const missing=gaps(clarificationContent(p));
  if(!missing.length)return '';
  const pending=state.requests.some(x=>x.status==='pending'&&x.pointId===p.id);
  return '<section class="card pad clarify"><strong>Нужно уточнить · '+missing.length+'</strong><p>'+esc(missing.join(' · '))+'</p>'+
- (pending?'<small>На проверке</small>':R().edit?'<button class="ghost wide" data-edit="'+esc(p.id)+'">Дополнить информацию</button>':'')+'</section>';
+ (pending?'<small>На проверке</small>':R().edit?'<button class="ghost wide" data-edit="'+esc(p.id)+'">Дополнить информацию</button>':'')+hiddenQuestions(p)+'</section>';
+}
+function hiddenQuestions(p){
+ if(!extended||!R().publish||!R().manager)return '';
+ return '<details><summary>Убрать вопрос</summary>'+missingFields(clarificationContent(p)).map(f=>'<button class="blue wide" data-dismiss="'+esc(p.id)+'" data-question="'+esc(f.id)+'">'+esc(f.title)+'</button>').join('')+'</details>';
 }
 function taskRows(){
- return state.points.filter(p=>gaps(p.content).length).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));
+ return state.points.filter(p=>gaps(clarificationContent(p)).length).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));
 }
 function taskPage(){
  const rows=taskRows().filter(p=>!taskGPS||distance(taskGPS,p.content)<=taskKm);
@@ -419,13 +429,15 @@ function taskPage(){
  return '<h1>Нужно уточнить · '+rows.length+'</h1>'+filter+'<p class="subtitle">Можно ответить на один вопрос. Остальные останутся для других водителей.</p>'+
  (rows.map(p=>{
  const pending=state.requests.some(r=>r.pointId===p.id&&r.status==='pending');
- return '<section class="card pad task"><button class="row wide" data-point="'+esc(p.id)+'">'+mark(layer(p.content.category))+'<span class="fill"><strong>'+esc(p.content.name)+'</strong><small>'+esc(titleOf(p.content.category))+'</small><small>'+(taskGPS?fmtDist(distance(taskGPS,p.content))+' · ':'')+esc(gaps(p.content).join(' · '))+'</small></span></button><div class="task-actions">'+
+ return '<section class="card pad task"><button class="row wide" data-point="'+esc(p.id)+'">'+mark(layer(p.content.category))+'<span class="fill"><strong>'+esc(p.content.name)+'</strong><small>'+esc(titleOf(p.content.category))+'</small><small>'+(taskGPS?fmtDist(distance(taskGPS,p.content))+' · ':'')+esc(gaps(clarificationContent(p)).join(' · '))+'</small></span></button><div class="task-actions">'+
  (pending?'<small>На проверке</small>':R().edit?'<button class="primary" data-edit="'+esc(p.id)+'">Дополнить информацию</button>':'')+
- (R().manager&&R().publish?'<button class="ghost" data-dismiss="'+esc(p.id)+'">Больше не спрашивать</button>':'')+'</div></section>'
+ (extended&&R().manager&&R().publish?'<button class="ghost" data-dismiss="'+esc(p.id)+'">Больше не спрашивать</button>':'')+'</div>'+hiddenQuestions(p)+'</section>'
  }).join('')||'<div class="card empty">Все данные уточнены</div>');
 }
+const activeLayers=()=>LAYERS.filter(x=>!x.archived);
+const visible=()=>state.points.filter(p=>!LAYERS.find(l=>l.name===p.content.category)?.archived);
 function layerPage(){
- return '<div class="request-head"><h1>Слои</h1>'+(R().owner?'<button class="blue" data-action="layers">Настроить</button>':'')+'</div><div class="card">'+LAYERS.map(l=>'<button class="row" data-layer="'+esc(l.name)+'">'+mark(l)+'<span class="fill"><strong>'+esc(l.title||l.name)+'</strong></span><small>'+state.points.filter(p=>p.content.category===l.name).length+'</small><span class="arrow">›</span></button>').join('')+'</div>';
+ return '<div class="request-head"><h1>Слои</h1>'+(R().owner?'<button class="blue" data-action="layers">Настроить</button>':'')+'</div><div class="card">'+activeLayers().map(l=>'<button class="row" data-layer="'+esc(l.name)+'">'+mark(l)+'<span class="fill"><strong>'+esc(l.title||l.name)+'</strong></span><small>'+state.points.filter(p=>p.content.category===l.name).length+'</small><span class="arrow">›</span></button>').join('')+'</div>';
 }
 const weekly=()=>week(state.points,state.history);
 function recentPage(){
@@ -438,7 +450,7 @@ function home(){
  '<div class="card road-menu">'+row('⌖','Карта','','explore')+
  row('★','Избранное','','stars','<small>'+savedPoints('stars').length+'</small>')+
  row('◷','Недавно открытые','','opened')+
- row('▱','Слои','','layerPage','<small>'+LAYERS.length+'</small>')+
+ row('▱','Слои','','layerPage','<small>'+activeLayers().length+'</small>')+
  row('✓','Нужно уточнить','','tasks','<span class="badge">'+t+'</span>')+
  (R().moderate?row('↳','На проверку','','moderation','<span class="badge">'+pending+'</span>'):R().write?row('↳','Мои заявки','','mine','<span class="badge">'+pending+'</span>'):'')+
  (R().manager?row('♛','Админ-кабинет','','admin'):'')+
@@ -501,6 +513,7 @@ function compareCards(r){
   if(isLoading(c.category))obj['Референс']=({yes:'Нужен',no:'Не нужен'})[c.referenceRequired]||'Неизвестно';
   if(isParking(c.category))obj['Оплата']=[c.parkingFeeMode,c.parkingAmount,c.parkingAmount?c.parkingCurrency:''].filter(Boolean).join(' ');
   for(const k of categoryFields(c.category))obj[k]=TRI_LABEL[c.facilityStatus[k]];
+  for(const f of layer(c.category).fields||[])if(!f.archived)obj['· '+f.title]=display(f,answer(c,f));
   if(c.checkedAt)obj['Подтверждение места']=fmtDate(c.checkedAt);
   obj['Примечание']=splitAddressNote(c.notes).note;
   return obj;
@@ -592,7 +605,7 @@ function allPoints() {
 }
 function results(kind) {
   const near=kind==='near',value=near?nearQuery:query,city=currentCity(value);
-  return lookup(state.points,{layer:near?nearLayer:listLayer,query:value,facility:near?'':facility,city,
+  return lookup(visible(),{layer:near?nearLayer:listLayer,query:value,facility:near?'':facility,city,
    pos:near?pos:null,radius:near&&pos&&!city&& !value.trim()?radius:null});
 }
 function pointRow(p, d, bulk = false) {
@@ -778,7 +791,7 @@ function newLayer() {
   modal(
     'Новая точка',
     '<p class="subtitle">Выберите слой</p><div class="card">' +
-      LAYERS.map(
+      activeLayers().map(
         (l) =>
           '<button class="row" data-new-layer="' +
           esc(l.name) +
@@ -817,6 +830,7 @@ function details(id) {
       'Референс-номер',
       { yes: 'Нужен', no: 'Не нужен', unknown: 'Неизвестно' }[c.referenceRequired],
     );
+  for(const f of l.fields||[])if(!f.archived)rows+=labelData(f.title,display(f,answer(c,f))||'—');
   const d = pos ? distance(pos, c) : null, parsed=splitAddressNote(c.notes), a=parsed.address;
   const photos=notePhotoURLs(parsed.note);
   modal(
@@ -893,7 +907,7 @@ function radio(name, choices, value) {
   );
 }
 const field = (label, content) => '<div class="field"><label>' + esc(label) + '</label>' + content + '</div>';
-function layerFields(c) {
+function layerFields(c,l=layer(c.category)) {
   let s = '';
   if (isParking(c.category)) {
     s += field(
@@ -952,7 +966,7 @@ function layerFields(c) {
         c.referenceRequired,
       ),
     );
-  return s;
+  return s+customForm(l,c);
 }
 function form(category, existing = null, request = null, draft = null) {
   if (request ? !R().moderate : existing ? !R().edit : !R().add) return;
@@ -981,7 +995,7 @@ function form(category, existing = null, request = null, draft = null) {
       field(
         'Слой',
         '<select name="category">' +
-          LAYERS.map(
+          LAYERS.filter(l=>!l.archived||l.name===c.category).map(
             (l) =>
               '<option value="' +
               esc(l.name) +
@@ -1011,7 +1025,7 @@ function form(category, existing = null, request = null, draft = null) {
           esc(parsed.note) +
           '</textarea>',
       ) +
-      '<div id="suggestions"></div><div class="inline"><label class="photo-pick">＋ Фото <span id="road-count"></span><input id="road-images" type="file" accept="image/*" multiple></label><div class="road-photos" id="road-gallery"></div></div>' +
+      '<div id="suggestions"></div><div class="inline" '+(extended?'':'hidden')+'><label class="photo-pick">＋ Фото <span id="road-count"></span><input id="road-images" type="file" accept="image/*" multiple></label><div class="road-photos" id="road-gallery"></div></div>' +
       (request || R().publish
         ? ''
         : field(
@@ -1086,6 +1100,7 @@ function collect(form, validate = true) {
       referenceRequired: d.get('referenceRequired') ?? 'unknown',
       facilityStatus: Object.fromEntries(FACILITIES.map((k) => [k, d.get('facility-' + k) ?? 'unknown'])),
     };
+  readFields(layer(prev.category),c,d,validate);
   if (validate){
     const value=normalizeContent({...c,...parseCoordinates(d.get('coords'))});
     if(editDraft.existing&&(value.lat!==editDraft.existing.content.lat||value.lng!==editDraft.existing.content.lng))value.notes=String(d.get('notes')||'');
@@ -1258,7 +1273,7 @@ function admin() {
     (R().users?row('♙','Пользователи','Добавить, назначить права, заблокировать','users','<span class="badge">'+state.invites.length+'</span>'):'')+
     (R().moderate?row('✓','Заявки','Модерация','moderation'):'')+
     (R().stats ? row('▥', 'Статистика', 'Активность', 'stats') : '') +
-    (R().owner ? rowAction('▦', 'Настроить слои', 'Названия и порядок', 'layers') : '') +
+    (R().owner ? rowAction('▦', 'Конструктор карты', 'Слои, вопросы и блоки', 'layers') : '') +
     (R().transfer ? row('⇅', 'Импорт и экспорт', 'KML и JSON', 'transfer') : '') +
     (R().remove ? row('×', 'Удаление точек', 'Выбор точек', 'bulk') : '') +
     '</div>'+monitor(state)
@@ -1523,7 +1538,7 @@ function settings() {
     '<h1>Профиль и настройки</h1><div class="card road-menu">'+
     (R().manager?row('♛','Админ-кабинет','Пользователи, роли и права','admin'):'')+
     (R().transfer?row('⇅','Резервная копия и экспорт','JSON, Google Мои карты','transfer'):'')+
-    (R().owner?rowAction('▱','Настройка слоёв','Названия, значки и порядок','layers'):'')+
+    (R().owner?rowAction('▱','Конструктор карты','Слои, вопросы и блоки','layers'):'')+
     '</div><div class="card pad score"><strong>Баллы · '+activity(state.history,state.user?.email)+'</strong><small>За публикацию +3 · за правку +2</small></div>'+'<div class="card pad"><div class="request-head"><strong>' +
     esc(state.user?.name || 'Пользователь') +
     '</strong><span class="badge">' +
@@ -1833,7 +1848,7 @@ document.addEventListener('click', (e) => {
   }
   if(d.dismiss&&R().manager&&R().publish){
     const point=state.points.find(p=>p.id===d.dismiss);
-    if(point&&confirm('Больше не спрашивать об этой точке?'))run(async()=>{await backend.dismissTask(point);notify('Уточнение скрыто')},b);
+    if(point&&confirm(d.question?'Убрать этот вопрос для всех участников?':'Больше не спрашивать об этой точке?'))run(async()=>{await backend.dismissTask(point,d.question);if(modalPoint?.id===point.id)close();notify('Уточнение скрыто')},b);
     return;
   }
   if(b.classList.contains('zoom-photo')){
@@ -2186,7 +2201,7 @@ document.addEventListener('keydown',e=>{
 });
 
 function homeSearch(v) {
-  homeValue=v;renderCityHint(v);const items=lookup(state.points,{query:v,city:currentCity(v)});
+  homeValue=v;renderCityHint(v);const items=lookup(visible(),{query:v,city:currentCity(v)});
   $('#hits').innerHTML = !v.trim()
     ? ''
     : items.length
@@ -2505,7 +2520,7 @@ const basic = {
   copy: 'Кнопки копирования',
   share: 'Кнопки отправки',
 };
-const extended = {
+const adminPermissions = {
   users: 'Управлять участниками',
   moderate: 'Проверять и исправлять заявки',
   stats: 'Открывать статистику',
@@ -2527,7 +2542,7 @@ function grantForm(inv) {
   return (
     `<div class="section-title">Заморозка доступа</div><select name="until">${until > Date.now() ? `<option value="${until}">До ${esc(fmtDate(new Date(until).toISOString()))}</option>` : ''}<option value="0">Без заморозки</option>${[1, 7, 30].map((n) => `<option value="${Date.now() + n * 86400000}">На ${n} дн.</option>`).join('')}</select>` +
     (R().owner
-      ? `<div class="section-title">Права участника</div>${flags(basic)}<div id="perms" ${role === 'admin' ? '' : 'hidden'}>${flags(extended)}</div>`
+      ? `<div class="section-title">Права участника</div>${flags(basic)}<div id="perms" ${role === 'admin' ? '' : 'hidden'}>${flags(adminPermissions)}</div>`
       : '')
   );
 }
@@ -2535,12 +2550,12 @@ function resetGrants(role) {
   if (!R().owner) return;
   $('#perms').hidden = role !== 'admin';
   const r = rights({ role });
-  for (const k of Object.keys({ ...basic, ...extended })) $('#invite-form').elements[k].checked = r[k];
+  for (const k of Object.keys({ ...basic, ...adminPermissions })) $('#invite-form').elements[k].checked = r[k];
 }
 function grants(d) {
   const p = { until: Number(d.get('until')) };
   if (R().owner)
-    for (const k of Object.keys({ ...basic, ...(d.get('role') === 'admin' ? extended : {}) }))
+    for (const k of Object.keys({ ...basic, ...(d.get('role') === 'admin' ? adminPermissions : {}) }))
       p[k] = d.has(k);
   return p;
 }
@@ -2550,63 +2565,11 @@ function editLayers() {
     return;
   }
   const rev = state.layerRev;
-  let rows = LAYERS.map(l=>({key:l.name,title:l.title||l.name,...(l.image?{image:l.image}:{})}));
-  function draw() {
-    modal(
-      'Слои',
-      `<div id="layers">${rows.map((r,i)=>`<section class="road-layer"><label class="icon-file" title="Загрузить значок">${mark({...layer(r.key),image:r.image})}<input type="file" accept="image/*" data-icon="${i}" aria-label="Выбрать значок"></label><textarea rows="1" maxlength="60" aria-label="Название слоя">${esc(r.title)}</textarea><div><button class="blue" data-up="${i}" aria-label="Поднять" ${i?'':'disabled'}>↑</button><button class="blue" data-down="${i}" aria-label="Опустить" ${i===rows.length-1?'disabled':''}>↓</button><button class="danger" data-drop="${i}" aria-label="Удалить">×</button></div>${r.image?'<button class="blue revert" data-reset="'+i+'">Вернуть стандартный значок</button>':''}</section>`).join('')}<small>Нажмите на значок, чтобы загрузить свой. Слоёв ${rows.length} из 10.</small><div class="split"><button class="ghost" data-create="" ${rows.length>=10?'disabled':''}>＋ Слой</button><button class="primary" data-save="">Сохранить</button></div></div>`,
-    );
-    const holder=$('#layers');
-    for(const [i,t] of [...holder.querySelectorAll('textarea')].entries()){
-      const resize=()=>{t.style.height='auto';t.style.height=(t.scrollHeight+3)+'px'};
-      t.oninput=()=>{rows[i].title=t.value;resize()};resize();
-    }
-    holder.onchange=async e=>{
-      const t=e.target;if(!t.files?.length)return;
-      holder.inert=true;
-      try{const img=await picture(t.files[0],true);if(holder.isConnected){rows[t.dataset.icon].image=img;draw()}}
-      catch(err){notify(err.message)}finally{holder.inert=false}
-    };
-    holder.onclick=e=>{
-      const b=e.target.closest('button');if(!b)return;
-      const {down,reset}=b.dataset;
-      if(down!==undefined&&+down<rows.length-1)rows.splice(+down+1,0,...rows.splice(+down,1));
-      if(reset!==undefined)delete rows[reset].image;
-      const { up, drop, create, save } = b.dataset;
-      if (up !== undefined && +up > 0) rows.splice(up - 1, 0, ...rows.splice(+up, 1));
-      if (drop !== undefined) {
-        const key = rows[drop].key;
-        if (
-          rows.length === 1 ||
-          state.points.some((p) => p.content.category === key) ||
-          state.requests.some((r) => r.status === 'pending' && r.after.category === key)
-        ) {
-          notify('Оставьте хотя бы один слой. Перенесите точки и проверьте заявки.');
-          return;
-        }
-        rows.splice(+drop, 1);
-      }
-      if (create !== undefined && rows.length < 10)
-        rows.push({ key: 'custom_' + crypto.randomUUID(), title: '' });
-      if (save !== undefined) {
-        if (
-          rows.some((r) => !r.title.trim()) ||
-          new Set(rows.map((r) => r.title.trim().toLowerCase())).size !== rows.length
-        ) {
-          notify('Укажите разные непустые названия');
-          return;
-        }
-        run(async () => {
-          await backend.saveLayers(rows.map(r=>({...r,title:r.title.trim()})), rev);
-          close();
-          notify('Слои сохранены');
-        }, b);
-        return;
-      }
-      draw();
-    };
-  }
-  draw();
+  builder({layers:LAYERS,modal,mark,notify,preview:r=>layerFields(blankContent(r.key),{fields:[]}),
+    save:(rows,b)=>run(async()=>{
+      await backend.saveLayers(rows,rev);
+      close();notify('Настройки карты сохранены');
+    },b)});
 }
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-action=layers]') && R().owner) editLayers();
@@ -2669,24 +2632,37 @@ function addFromMap(initial=''){
 function beginDraft(draft){
  if(!R().add||!explorer||page!=='explore')return;
  const category=explorer.layer();
- if(category&&LAYERS.some(l=>l.name===category))return form(category,null,null,draft);
- modal('Выберите слой','<div class="card" id="pick-layer">'+LAYERS.map((l,i)=>'<button class="row" data-idx="'+i+'"><span class="layer-icon" style="background:'+l.color+'">'+glyph(l)+'</span><span class="fill">'+esc(l.title||l.name)+'</span></button>').join('')+'</div>');
+ if(category&&activeLayers().some(l=>l.name===category))return form(category,null,null,draft);
+ modal('Выберите слой','<div class="card" id="pick-layer">'+activeLayers().map((l,i)=>'<button class="row" data-idx="'+i+'"><span class="layer-icon" style="background:'+l.color+'">'+glyph(l)+'</span><span class="fill">'+esc(l.title||l.name)+'</span></button>').join('')+'</div>');
  $('#pick-layer').onclick=e=>{
    const b=e.target.closest('button[data-idx]');
-   if(b&&R().add)form(LAYERS[Number(b.dataset.idx)].name,null,null,draft);
+   if(b&&R().add)form(activeLayers()[Number(b.dataset.idx)].name,null,null,draft);
  };
 }
 
 let explorer=null;
 const cityNames=names.map(title=>({title,key:fold(title)}));
 const knownCities=new Set(cityNames.map(n=>n.key));
+let criteria={};
+function fieldFilter(){
+ const selected=LAYERS.find(l=>l.name===criteria.layer&&!l.archived);
+ const possible=activeLayers().filter(l=>questions(l).some(f=>!f.archived&&f.filter));
+ if(!possible.length)return '';
+ const current=possible.includes(selected)?selected:null;
+ return '<details class="filter-box" '+(current?'open':'')+'><summary>Фильтры карточек</summary><select aria-label="Слой для фильтра" data-rule="layer"><option value="">Без фильтра</option>'+possible.map(l=>'<option value="'+esc(l.name)+'" '+(current===l?'selected':'')+'>'+esc(l.title||l.name)+'</option>').join('')+'</select>'+
+ (current?questions(current).filter(f=>f.filter&&!f.archived).map(f=>input(f,criteria[f.id]||'',true)).join('')+'<button type="button" class="blue" data-clear-rules>Сбросить фильтры</button>':'')+'</details>';
+}
+function filteredMap(layerSet){
+ const selected=activeLayers().find(l=>l.name===criteria.layer);
+ return visible().filter(p=>(!layerSet||layerSet.has(p.content.category))&&(!selected||p.content.category===selected.name&&matches(p.content,selected,criteria)));
+}
 function mountExplorer(root){
  explorer?.destroy();
  explorer=exploreView({
- root,trip:p=>tripButtons(p,R(),state.user.uid,esc),glyph,visit,favoritesButton,visitButton,memory:mapMemory,leaflet:loadLeaflet,tiles,searchBox,layers:LAYERS,position:pos,esc,details,notify,
+ root,fieldFilter,changeRule:(id,value)=>{if(id==='layer')criteria=value?{layer:value}:{};else criteria[id]=value},trip:p=>tripButtons(p,R(),state.user.uid,esc),glyph,visit,favoritesButton,visitButton,memory:mapMemory,leaflet:loadLeaflet,tiles,searchBox,layers:LAYERS,position:pos,esc,details,notify,
  rights:R,add:addFromMap,placePin:beginDraft,edit:p=>{if(R().edit)form('',p)},
  locate:v=>{pos=v},allowed:()=>R().share,changed:searchChanged,hint:renderCityHint,isCity:v=>!!currentCity(v),resolve:resolveCity,
- getItems:(value,layer)=>lookup(layer?state.points.filter(p=>layer.has(p.content.category)):state.points,{query:value,city:currentCity(value)}),
+ getItems:(value,layer)=>lookup(filteredMap(layer),{query:value,city:currentCity(value)}),
  label:p=>layer(p.content.category),
  place:(p,v)=>formatPlace(p.content,v)||formatCoordinates(p.content),
  summary:p=>{

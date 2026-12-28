@@ -1,8 +1,9 @@
-import {count,explain} from './services.js?v=1';
-import {storage,mergeRows,visiblePoints,cursor} from './sync.js?v=1';
-import {permit} from './driver-tools.js?v=rm11';
-import {publishContent} from './road.js?v=rm11';
-import { applyLayers, parseImport, prepareImport } from './core.js?v=road2';
+import {count,explain} from './services.js?v=13';
+import {storage,mergeRows,visiblePoints,cursor} from './sync.js?v=13';
+import {permit} from './driver-tools.js?v=13';
+import {extended} from './fields.js?v=13';
+import {publishContent} from './road.js?v=13';
+import { applyLayers, parseImport, prepareImport } from './core.js?v=13';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js';
 import {
   getAuth,
@@ -42,7 +43,7 @@ import {
   validId,
   id,
   contentEquals,
-} from './core.js?v=road2';
+} from './core.js?v=13';
 let auth,
   db,
   current = null,
@@ -482,7 +483,7 @@ const freshPoint = (
 });
 export async function savePoint(content, existing = null, comment = '') {
   requireRight(existing ? 'edit' : 'add');
-  content = normalizeContent(publishContent(content,existing?.content));
+  content = normalizeContent(extended?publishContent(content,existing?.content):content);
   const pointId = existing?.id ?? id();
   if (existing && contentEquals(existing, content)) throw Error('Изменений нет');
   if (!rights(member).publish) {
@@ -537,7 +538,8 @@ export async function decision(requestId, approve, reason = '', correction = nul
       (r.kind === 'new' ? !!p : !p || p.version !== r.baseVersion || !contentEquals(p, r.before))
     )
       throw Error('Конфликт версий: точка изменилась после подачи заявки');
-    const published = approve ? normalizeContent(publishContent(correction||r.after,p?.content)) : r.after;
+    // Preserve the submitted document exactly on uncorrected approvals, including legacy requests.
+    const published = approve&&correction ? normalizeContent(extended?publishContent(correction,p?.content):correction) : r.after;
     if(approve&&p&&contentEquals(p,published))throw Error('После корректировки нет изменений');
     const e = id(),
       h = history(approve ? 'approve' : 'reject', r.pointId, {
@@ -562,13 +564,13 @@ export async function decision(requestId, approve, reason = '', correction = nul
     if (approve) tx.set(pr, freshPoint(p, published, e, { newAuthor: r, createdAt: r.createdAt }));
   });
 }
-export async function dismissTask(existing){
+export async function dismissTask(existing,fieldId){
  if(!rights(member).manager)throw Error('Только для администратора');
  requireRight('publish');
  await runTransaction(db,async tx=>{
    const pr=ref('points',existing.id),snap=await tx.get(pr),p=snap.data();
    if(!p||existing.version!==p.version)throw Error('Точка изменилась');
-   const c={...p.content,taskMuted:true},e=id();
+   const c=fieldId?{...p.content,mutedFields:[...new Set([...(p.content.mutedFields||[]),fieldId])]}:{...p.content,taskMuted:true},e=id();
    tx.set(ref('history',e),history('edit',existing.id,{before:p.content,after:c}));
    tx.set(pr,freshPoint(p,c,e));
  });

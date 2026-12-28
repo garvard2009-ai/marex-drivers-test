@@ -1580,3 +1580,24 @@ dialog.viewer{margin:auto;padding:0;width:fit-content;background:#070c1e}
 .nav-sheet::backdrop{background:#101a3377}
 .clarify{border-inline-start:4px solid #ec9416;font-size:14px}
 .clarify p{margin:5px 0 9px}
+#build,.options,.filter-box[open]{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+#build [hidden]{display:none}
+#build :is(label,small,button),.options label,.filter-box label,.clarify{white-space:normal;overflow-wrap:anywhere;min-width:0}
+#build small{display:block;color:var(--muted);font-weight:400;margin-top:3px}
+.build-row,.build-bottom,.build-meta{display:grid;align-items:center;gap:6px;grid-template-columns:minmax(0,1fr) 44px 44px}
+.build-row,.build-question{border-bottom:1px solid var(--line);padding:4px 0}
+.build-row.dim{opacity:.64}
+.build-title,.build-question{display:block;background:transparent;color:var(--text);text-align:left;font-size:15px;line-height:1.35;padding:7px 2px;min-height:44px;font-weight:600}
+.build-title{display:flex;gap:9px;align-items:center}
+.build-title .layer-icon{flex:none}
+.build-bottom{position:sticky;bottom:0;background:var(--surface);padding:9px 0;grid-template-columns:repeat(2,minmax(0,1fr))}
+.build-meta{grid-template-columns:minmax(0,1fr) 100px;align-items:end}
+.build-meta .icon-file{display:flex;align-items:center;justify-content:center;flex-direction:column;font-size:12px;color:var(--blue)}
+#build input[type=color]{padding:4px;min-height:44px}
+.options label{display:flex;align-items:center;gap:10px;min-height:40px;font-size:14px}
+.options input[type=checkbox]{flex:none;width:21px;height:21px;min-height:0;accent-color:var(--blue)}
+#build summary,.clarify summary,.filter-box summary{padding:10px 0;color:var(--blue);cursor:pointer;font-size:14px}
+.clarify p{font-size:14px;margin:6px 0}
+.filter-box{margin:4px;padding-bottom:6px}
+#build .split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+@media(max-width:370px){#build .split{grid-template-columns:1fr}.build-row{grid-template-columns:minmax(0,1fr) 38px 38px;gap:2px}}
