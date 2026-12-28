@@ -1,16 +1,18 @@
-import {listDrafts,draftSession,removeDraft} from './drafts.js?v=16';
-import {builder} from './builder.js?v=13';
+import {deliveryQueue} from './outbox.js?v=17';
+import {allDay,hoursLabel} from './core.js?v=17';
+import {listDrafts,draftSession,removeDraft,enqueue,listQueue} from './drafts.js?v=17';
+import {builder} from './builder.js?v=17';
 import {extended,customForm,readFields,answer,display,questions,input,matches} from './fields.js?v=13';
 import {tripButtons,tripAction,navChoices,navigators} from './navigation.js?v=13';
 import {monitor,count,explain,geoLimit,usage} from './services.js?v=13';
-import {duplicates,localList,permit,gpsPosition,checkVisit} from './driver-tools.js?v=13';
-import {missingFields,gaps,activity,week,picture,publishContent} from './road.js?v=13';
+import {duplicates,localList,permit,gpsPosition,checkVisit} from './driver-tools.js?v=17';
+import {missingFields,gaps,activity,week,picture,publishContent} from './road.js?v=17';
 import {searchAddress,clearAddressSearch} from './address-search.js?v=13';
 import {exploreView} from './explore.js?v=15';
 import names from './gazetteer.js?v=roadcities4';
-import {lookup,pair,fold} from './finder.js?v=13';
+import {lookup,pair,fold} from './finder.js?v=17';
 import {belgianName,cityTest,cityPrefix,inKontich,localCity,cityOptions,cityShape} from './cities.js?v=13';
-import {recognize,showSuggestion,applySuggestions,mapsCSV,mapsKML} from './mymaps.js?v=13';
+import {recognize,showSuggestion,applySuggestions,mapsCSV,mapsKML} from './mymaps.js?v=17';
 import { firebaseConfig } from './firebase-config.js';
 import { geoapifyBrowserKey } from './geo-config.js?v=roadcities4';
 import {
@@ -44,7 +46,7 @@ import {
   prepareImport,
   contentEquals,
   validImage, splitAddressNote, composeAddressNote, addressText, clearNoteMarkup, notePhotoURLs,
-} from './core.js?v=13';
+} from './core.js?v=17';
 const parseCoordinates=s=>pair(s)||parseStrict(s);
 const $ = (s) => document.querySelector(s),
   esc = (s) =>
@@ -159,7 +161,7 @@ async function start() {
       renderLogin('Нет подключения к базе.');
       return;
     }
-    backend = await import('./firebase-backend.js?v=15');
+    backend = await import('./firebase-backend.js?v=17');
     await backend.connect((s) => {
       const old = state,
         oldRole = JSON.stringify(old.member),
@@ -191,6 +193,10 @@ async function start() {
         $('#profile').textContent = String(s.user?.name || 'Я').trim()[0] || 'Я';
 
         if(!change&&map&&['near','points'].includes(page))renderResults(page);else render();
+        if(change||s.ready?.layers!==lastLayerState){
+          lastLayerState=s.ready?.layers;
+          retrySaved();
+        }
       }
     });
   } catch (e) {
@@ -311,6 +317,7 @@ function render() {
   if(page==='home')out.innerHTML=home();
   else if(['opened','stars'].includes(page))out.innerHTML=personalPage(page);
   else if(page==='drafts')out.innerHTML=draftsPage();
+  else if(page==='outbox')out.innerHTML=outboxPage();
   else if(page==='tasks')out.innerHTML=taskPage();
   else if(page==='recent')out.innerHTML=recentPage();
   else if(page==='layerPage')out.innerHTML=layerPage();
@@ -455,6 +462,57 @@ function recentPage(){
  const items=weekly();
  return '<h1>Новые точки · '+items.length+'</h1><p class="subtitle">Опубликованы за последние 7 дней</p><div class="card">'+(items.map(p=>pointRow(p,null)).join('')||'<div class="empty">За неделю новых точек нет</div>')+'</div>'
 }
+let lastLayerState;
+function refreshDelivery(){
+ if(R().active&&['outbox','home','drafts'].includes(page))render();
+}
+const deliveries=deliveryQueue({
+ account:()=>R().active?state.user?.uid:null,
+ send:(uid,job)=>backend.sendQueued(uid,job),
+ allowed:job=>R().add&&R().publish===job.outbox.publish,
+ updated:refreshDelivery,notify
+});
+function retrySaved(online=false){
+ if(R().add&&state.ready?.layers!==undefined)void deliveries.drain(online);
+}
+window.addEventListener('online',()=>retrySaved(true));
+window.addEventListener('pageshow',()=>retrySaved());
+window.addEventListener('storage',e=>{if(e.key?.startsWith('roadmaps:draft:'))refreshDelivery()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)retrySaved()});
+setInterval(()=>retrySaved(),30000);
+function queueRow(){
+ try{
+  const n=listQueue(state.user.uid).length;
+  return n?row('◷','Ожидают отправки','','outbox','<span class="badge pending">'+n+'</span>'):'';
+ }catch{return '<p class="tiny danger">Хранилище устройства недоступно</p>'}
+}
+function outboxPage(){
+ const uid=state.user.uid;
+ let items;
+ try{items=listQueue(uid)}catch{return '<p>Не удалось прочитать очередь на устройстве.</p>'}
+ return '<h1>Ожидают отправки · '+items.length+'</h1>'+
+ (items.length?'<p class="tiny">Сохранено в этом браузере без срока удаления. Повторяем отправку, пока приложение открыто. Не очищайте данные сайта до подтверждения.</p>':'<div class="card empty">Все точки отправлены</div>')+
+ items.map(job=>{
+   const c=job.c,q=job.outbox,working=deliveries.running(uid,job.id);
+   return '<section class="card pad delivery"><strong>'+esc(c.name)+'</strong><small>'+esc(titleOf(c.category))+' · '+esc(formatCoordinates(c))+'</small>'+
+   '<small>'+esc(fmtDate(job.updated))+' · '+(q.publish?'Публикация':'На согласование')+'</small>'+
+   '<p class="badge pending">'+(working?'Отправляем…':esc(q.issue||'Сохранено на устройстве'))+'</p>'+
+   '<details><summary>Посмотреть данные</summary><p class="list-note">'+esc(description(c))+'</p>'+photoGrid(c)+(job.comment?'<p>'+esc(job.comment)+'</p>':'')+'</details>'+
+   '<div class="point-manage"><button class="primary" data-retry-point="'+esc(job.id)+'" '+(working||!R().add?'disabled':'')+'>Повторить</button>'+
+   '<button class="ghost danger" data-drop-point="'+esc(job.id)+'" '+(working?'disabled':'')+'>Удалить из очереди</button></div></section>';
+ }).join('');
+}
+function queueAction(d){
+ const uid=state.user.uid,id=d.retryPoint||d.dropPoint;
+ if(deliveries.running(uid,id))return;
+ if(d.retryPoint)return void deliveries.attempt(uid,id,true);
+ try{
+   const job=listQueue(uid).find(j=>j.id===id);
+   if(job&&confirm('Удалить «'+job.c.name+'» с этого устройства и прекратить повторные попытки? Если сервер уже принял точку, она останется на сервере.')){
+     removeDraft(uid,job);refreshDelivery();
+   }
+ }catch(e){fail(e)}
+}
 function draftCount(){
  try{return listDrafts(state.user.uid).length}catch{return '—'}
 }
@@ -487,10 +545,18 @@ function draftAction(d){
    }else form(item.c.category,null,null,null,item);
  }catch(e){fail(e)}
 }
+function reminderList(rows){
+ const waiting=new Set(state.requests.filter(r=>r.status==='pending').map(r=>r.pointId));
+ const picks=rows.filter(p=>!waiting.has(p.id)).slice(0,5);
+ if(!picks.length)return '';
+ return '<section class="card home-gaps"><div><strong>Нужно уточнить</strong><button class="blue" data-nav="tasks">Все · '+rows.length+' ›</button></div>'+
+ picks.map(p=>'<button class="row wide" data-point="'+esc(p.id)+'">'+mark(layer(p.content.category))+
+ '<span class="fill"><strong>'+esc(p.content.name)+'</strong><small>'+esc(titleOf(p.content.category))+'</small><small>'+esc(gaps(clarificationContent(p)).join(' · '))+'</small></span><span class="arrow">›</span></button>').join('')+'</section>';
+}
 function home(){
- const n=weekly().length,t=taskRows().length,pending=state.requests.filter(r=>r.status==='pending').length;
+ const tasks=taskRows(),n=weekly().length,t=tasks.length,pending=state.requests.filter(r=>r.status==='pending').length;
  return '<div class="summary"><h1>Меню</h1><button class="count-week" data-nav="recent" aria-label="Новые точки за 7 дней">'+state.points.length.toLocaleString('ru')+' точек'+(n?' <b>+'+n+'</b>':'')+'</button></div>'+
- '<div class="card road-menu">'+row('⌖','Карта','','explore')+
+ '<div class="card road-menu">'+row('⌖','Карта','','explore')+queueRow()+
  (R().add?row('✎','Черновики','','drafts','<span class="badge">'+draftCount()+'</span>'):'')+
  row('★','Избранное','','stars','<small>'+savedPoints('stars').length+'</small>')+
  row('◷','Недавно открытые','','opened')+
@@ -498,7 +564,7 @@ function home(){
  row('✓','Нужно уточнить','','tasks','<span class="badge">'+t+'</span>')+
  (R().moderate?row('↳','На проверку','','moderation','<span class="badge">'+pending+'</span>'):R().write?row('↳','Мои заявки','','mine','<span class="badge">'+pending+'</span>'):'')+
  (R().manager?row('♛','Админ-кабинет','','admin'):'')+
- '</div>'+(R().add?'<button id="add-tab" class="road-plus" data-nav="add" aria-label="Добавить точку">＋</button>':'');
+ '</div>'+reminderList(tasks)+(R().add?'<button id="add-tab" class="road-plus" data-nav="add" aria-label="Добавить точку">＋</button>':'');
 }
 function photoGrid(c){
  return '<div class="road-photos">'+(c.photos||[]).filter(s=>validImage(s)).map((s,i)=>'<button type="button" class="zoom-photo" aria-label="Фото '+(i+1)+'"><img alt="Фото места" loading="lazy" src="'+s+'"></button>').join('')+'</div>';
@@ -560,7 +626,7 @@ function compareCards(r){
  const pairs=c=>{
   if(!c)return {};
   const obj={'Название':c.name,'Слой':titleOf(c.category),'Координаты':formatCoordinates(c)};
-  if(hasHours(c.category))obj['Часы']=(c.opens||'—')+' – '+(c.closes||'—');
+  if(hasHours(c.category))obj['Часы']=hoursLabel(c);
   if(isLoading(c.category))obj['Референс']=({yes:'Нужен',no:'Не нужен'})[c.referenceRequired]||'Неизвестно';
   if(isParking(c.category))obj['Оплата']=[c.parkingFeeMode,c.parkingAmount,c.parkingAmount?c.parkingCurrency:''].filter(Boolean).join(' ');
   for(const k of categoryFields(c.category))obj[k]=TRI_LABEL[c.facilityStatus[k]];
@@ -875,7 +941,7 @@ function details(id) {
       'Парковка',
       c.parkingFeeMode + (c.parkingAmount ? ' · ' + c.parkingAmount + ' ' + c.parkingCurrency : ''),
     );
-  if (hasHours(c.category)) rows += labelData('Время работы', (c.opens || '—') + '–' + (c.closes || '—'));
+  if (hasHours(c.category)) rows += labelData('Время работы', hoursLabel(c));
   for (const k of categoryFields(c.category)) rows += labelData(k, TRI_LABEL[c.facilityStatus[k]]);
   if (isLoading(c.category))
     rows += labelData(
@@ -986,10 +1052,9 @@ function layerFields(c,l=layer(c.category)) {
   }
   if (hasHours(c.category))
     s +=
-      '<div class="field-pair road-times">' +
-      field('Открытие · с', '<input type="time" name="opens" value="' + esc(c.opens) + '">') +
-      field('Закрытие · до', '<input type="time" name="closes" value="' + esc(c.closes) + '">') +
-      '</div>';
+      '<section class="hours-editor"><div><strong>Время работы</strong><label class="always"><input type="checkbox" name="always" '+(allDay(c)?'checked':'')+'>24/7 · Круглосуточно</label></div>'+
+      '<div class="field-pair road-times">'+
+      ['opens','closes'].map((k,i)=>field(i?'Закрытие · до':'Открытие · с','<input type="time" aria-label="'+(i?'Закрытие':'Открытие')+'" name="'+k+'" '+(allDay(c)?'disabled':'')+' value="'+esc(allDay(c)?'':c[k])+'">')).join('')+'</div></section>';
   for (const k of categoryFields(c.category))
     s += field(
       k,
@@ -1169,8 +1234,8 @@ function collect(form, validate = true) {
       parkingFeeMode: d.get('parkingFeeMode') ?? 'Неизвестно',
       parkingAmount: d.get('parkingAmount') ?? '',
       parkingCurrency: d.get('parkingCurrency') ?? 'EUR',
-      opens: d.get('opens') ?? '',
-      closes: d.get('closes') ?? '',
+      opens: d.get('always')?'00:00':d.get('opens') ?? '',
+      closes: d.get('always')?'00:00':d.get('closes') ?? '',
       referenceRequired: d.get('referenceRequired') ?? 'unknown',
       facilityStatus: Object.fromEntries(FACILITIES.map((k) => [k, d.get('facility-' + k) ?? 'unknown'])),
     };
@@ -1886,6 +1951,7 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.disabled) return;
   const d = b.dataset;
+  if(d.retryPoint||d.dropPoint)return queueAction(d);
   if(d.resume||d.discard)return draftAction(d);
   if(d.action==='personalLayers'&&R().active)return personalLayers();
   if(tripAction(d,state,R(),copy,notify,esc))return;
@@ -2168,6 +2234,10 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   const t = e.target;
+  if(t.name==='always'){
+    for(const input of t.closest('.hours-editor').querySelectorAll('input[type=time]'))input.disabled=t.checked;
+    suggestForm();return;
+  }
   if(t.id==='rm-nav'&&Object.hasOwn(navigators,t.value)){
     try{localStorage.setItem('rm-nav:'+state.user.uid,t.value);notify('Навигатор сохранён')}catch{notify('Настройка не сохранилась')}
     return;
@@ -2237,15 +2307,22 @@ document.addEventListener('submit', (e) => {
       const c=collect(f);if(!duplicateOK(c,existing))return;
       if(model.local&&!activeLayers().some(l=>l.name===c.category))throw Error('Выберите действующий слой');
       const comment=new FormData(f).get('comment')||'';
-      if(model.local){model.local.change();model.local.flush();model.sending=true;f.inert=true}
       let res;
-      try{res=await backend.savePoint(c,existing,comment)}
-      finally{if(model.local){model.sending=false;f.inert=false}}
-      let cleanupFailed=false;
-      try{model.local?.finish(true)}catch{cleanupFailed=true}
+      if(model.local){
+        const uid=state.user.uid;
+        if(!R().add||model.local.uid!==uid)throw Error('Проверьте доступ к добавлению точек');
+        const job=enqueue(model.local,c,comment,R().publish);
+        close();
+        notify('Сохранено на устройстве · Ожидает отправки');
+        void deliveries.attempt(uid,job.id,true).then(result=>{
+          if(result?.status==='published'&&!result.recovered&&state.user?.uid===uid&&view&&view===explorer&&!$('#dialog').open&&mapLayers().some(l=>l.name===c.category))
+            view.saved(result.id,c,true);
+        });
+        return;
+      }
+      res=await backend.savePoint(c,existing,comment);
       if(!f.isConnected)return;
       close();
-      if(cleanupFailed)return notify('Точка отправлена. Локальная копия осталась в черновиках. Не отправляйте её повторно.');
       if(res.status==='published'&&view&&view===explorer){
         if(!mapLayers().some(l=>l.name===c.category))return notify('Точка опубликована. Слой скрыт в «Моих слоях».');
         view.saved(res.id||existing?.id,c,!existing);

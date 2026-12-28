@@ -1,5 +1,5 @@
-import { LAYERS, isParking, hasHours, isLoading, categoryFields, FACILITIES, TRI_LABEL,
-  splitAddressNote, addressText, clearNoteMarkup, notePhotoURLs, formatCoordinates } from './core.js?v=13';
+import { hoursLabel, LAYERS, isParking, hasHours, isLoading, categoryFields, FACILITIES, TRI_LABEL,
+  splitAddressNote, addressText, clearNoteMarkup, notePhotoURLs, formatCoordinates } from './core.js?v=17';
 
 const words = {
   'Туалет': /(?:^|[^\p{L}])(?:wc|туалет(?:а|ы|ом|ов)?|сануз(?:ел|ла))(?=$|[^\p{L}])/iu,
@@ -83,7 +83,7 @@ export function mapDescription(p){
 
   lines.push('Координаты: '+formatCoordinates(c));
   if(isParking(c.category))lines.push('Парковка: '+c.parkingFeeMode+(c.parkingAmount?' · '+c.parkingAmount+' '+c.parkingCurrency:''));
-  if(hasHours(c.category))lines.push('Часы работы: '+(c.opens||'…')+'–'+(c.closes||'…'));
+  if(hasHours(c.category))lines.push('Часы работы: '+hoursLabel(c));
   for(const k of categoryFields(c.category))lines.push(k+': '+TRI_LABEL[c.facilityStatus[k]]);
   if(isLoading(c.category))lines.push('Референс: '+({yes:'Нужен',no:'Не нужен',unknown:'Неизвестно'}[c.referenceRequired]));
   const text=clearNoteMarkup(note).trim();

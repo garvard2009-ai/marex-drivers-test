@@ -1,5 +1,5 @@
 import {extended,escapeHtml as e,types,blocks,preset,questions,input,customForm} from './fields.js?v=13';
-import {picture} from './road.js?v=13';
+import {picture} from './road.js?v=17';
 export function layerRecord(l){
  const {name,title,icon,color,image,archived,fields,rules}=l;
  return {key:name,title:title||name,icon,color,...(image?{image}:{}),archived:!!archived,fields:structuredClone(fields||[]),rules:structuredClone(rules||{})};

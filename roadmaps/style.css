@@ -1637,3 +1637,18 @@ dialog.viewer{margin:auto;padding:0;width:fit-content;background:#070c1e}
 .draft-item .fill small{display:block;color:var(--muted);font-size:13px;margin-top:3px}
 .draft-item .danger{display:block;margin-left:auto;padding:8px 14px;min-height:40px;font-size:13px}
 @media(max-width:350px){.draft-bar small{flex-basis:100%}.draft-bar .ghost{width:100%}}
+.hours-editor>div:first-child,.home-gaps>div:first-child{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.hours-editor{margin:8px 0;font-size:14px}
+.hours-editor label.always{display:flex;align-items:center;gap:6px;margin:0;border:1px solid var(--line);border-radius:24px;padding:7px 10px;min-height:40px;font-size:13px;font-weight:600;cursor:pointer}
+.hours-editor label.always:has(:checked){background:var(--blue);border-color:var(--blue);color:white}
+.hours-editor label.always input[type=checkbox]{appearance:auto;width:17px;height:17px;min-height:0;margin:0;padding:0;accent-color:var(--blue)}
+.hours-editor .road-times input:disabled{opacity:.55}
+.home-gaps{margin:12px 0 calc(82px + env(safe-area-inset-bottom));border-top:3px solid #efa322}
+.home-gaps>div:first-child{padding:3px 12px;background:#edae241a}
+.home-gaps .row{padding-block:9px}
+.home-gaps .row .fill small,.delivery small{display:block;color:var(--muted);font-size:13px;line-height:1.35;margin-top:3px;white-space:normal;overflow-wrap:anywhere}
+.home-gaps .row .fill small:last-child{color:var(--blue);font-weight:550}
+.home-gaps .row .fill{min-width:0}
+.delivery{margin-bottom:10px;overflow-wrap:anywhere}
+.delivery summary{cursor:pointer;color:var(--blue);padding:8px 0}
+.delivery .badge{white-space:normal;display:inline-block;margin:7px 0 0}

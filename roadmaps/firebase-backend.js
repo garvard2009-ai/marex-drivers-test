@@ -1,9 +1,9 @@
 import {count,explain} from './services.js?v=13';
 import {storage,mergeRows,visiblePoints,cursor} from './sync.js?v=13';
-import {permit} from './driver-tools.js?v=13';
+import {permit} from './driver-tools.js?v=17';
 import {extended} from './fields.js?v=13';
-import {publishContent} from './road.js?v=13';
-import { applyLayers, parseImport, prepareImport } from './core.js?v=13';
+import {publishContent} from './road.js?v=17';
+import { LAYERS, applyLayers, parseImport, prepareImport } from './core.js?v=17';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js';
 import {
   getAuth,
@@ -43,7 +43,7 @@ import {
   validId,
   id,
   contentEquals,
-} from './core.js?v=13';
+} from './core.js?v=17';
 let auth,
   db,
   current = null,
@@ -481,13 +481,61 @@ const freshPoint = (
   imported: p?.imported ?? imported,
   lastEventId: eventId,
 });
-export async function savePoint(content, existing = null, comment = '') {
+// A queued creation has stable IDs across reloads, timeouts and tabs.
+// Receipts are read from the server, never from an optimistic local snapshot.
+export async function sendQueued(uid,job){
+ const direct=job.outbox.publish;
+ const token='q_'+job.id;
+ if(!validId(token)||typeof direct!=='boolean')throw Error('Некорректная запись очереди');
+ function check(){
+   if(current?.uid!==uid||!rights(member).add||rights(member).publish!==direct)
+     throw Error('Проверьте права на отправку точки');
+ }
+ check();
+ if(state.ready?.layers===false){
+   // A listener can stop permanently at a daily quota. Recheck the layer
+   // before replaying a creation even when the previous watch has stopped.
+   const snapshot=await getDocFromServer(ref('system','layers'));
+   check();
+   if(state.ready?.layers===false)applyLayers(snapshot.data()?.entries);
+ }
+ if(!LAYERS.some(l=>l.name===job.c.category&&!l.archived))
+   throw Object.assign(Error('Слой недоступен'),{code:'permission-denied'});
+ const content=normalizeContent(job.c);
+ const target=ref(direct?'history':'requests',token);
+ const receipt=async()=>{
+   let s;
+   try{s=await getDocFromServer(target)}catch(e){
+     // An author cannot read an absent request under the existing rules.
+     if(!direct&&e.code==='permission-denied')return false;
+     throw e;
+   }
+   if(!s?.exists()||s.metadata?.hasPendingWrites||s.metadata?.fromCache)return false;
+   const d=s.data();
+   if(d.pointId!==token||(direct?d.actorUid:d.authorUid)!==uid||!contentEquals(d.after,content))
+     throw Error('Конфликт данных. Проверьте отправленные точки.');
+   return true;
+ };
+ const result={status:direct?'published':'pending',id:token};
+ if(await receipt())return {...result,recovered:true};
+ check();
+ try{
+   return await savePoint(content,null,job.comment,{uid,direct,token,check});
+ }catch(e){
+   if(current?.uid===uid&&(e.code==='permission-denied'||e.message==='Конфликт версий')){
+     if(await receipt())return {...result,recovered:true};
+   }
+   throw e;
+ }
+}
+export async function savePoint(content, existing = null, comment = '',delivery=null) {
   requireRight(existing ? 'edit' : 'add');
   content = normalizeContent(extended?publishContent(content,existing?.content):content);
-  const pointId = existing?.id ?? id();
+  const pointId = existing?.id ?? delivery?.token ?? id();
   if (existing && contentEquals(existing, content)) throw Error('Изменений нет');
   if (!rights(member).publish) {
     await runTransaction(db, async (tx) => {
+      delivery?.check();
       let base = null;
       if (existing) {
         const s = await tx.get(ref('points', pointId));
@@ -507,16 +555,17 @@ export async function savePoint(content, existing = null, comment = '') {
         status: 'pending',
         decision: null,
       };
-      tx.set(ref('requests', id()), r);
+      tx.set(ref('requests', delivery?.token??id()), r);
     });
     return { status: 'pending' };
   }
   await runTransaction(db, async (tx) => {
     const pr = ref('points', pointId),
       ps = await tx.get(pr);
+    delivery?.check();
     let before = ps.exists() ? ps.data() : null;
     if (existing ? !before || before.version !== existing.version : !!before) throw Error('Конфликт версий');
-    const e = id(),
+    const e = delivery?.token??id(),
       h = history(before ? 'edit' : 'create', pointId, { before: before?.content ?? null, after: content });
     tx.set(ref('history', e), h);
     tx.set(pr, freshPoint(before, content, e));

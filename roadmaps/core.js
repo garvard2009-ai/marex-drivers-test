@@ -94,6 +94,9 @@ export function applyLayers(entries) {
 
 export const isParking = (c) => ['Парковки', 'Парковки Jenty'].includes(c);
 export const isLoading = (c) => ['Выгрузка', 'Загрузка рефрижераторы', 'Загрузка тент'].includes(c);
+// A full midnight-to-midnight cycle uses the existing pair of HH:mm fields.
+export const allDay=c=>c?.opens==='00:00'&&c?.closes==='00:00';
+export const hoursLabel=c=>allDay(c)?'Круглосуточно · 24/7':(c?.opens||'—')+'–'+(c?.closes||'—');
 export const hasHours = (c) => isLoading(c) || c === 'Таможня';
 export const categoryFields = (c) => (isParking(c) ? FACILITIES : hasHours(c) ? ['Душ', 'Туалет'] : []);
 export const defaultFacilities = () => Object.fromEntries(FACILITIES.map((k) => [k, 'unknown']));
@@ -415,7 +418,7 @@ export function description(c, { coordinates = false } = {}) {
         c.parkingFeeMode.toLowerCase() +
         (c.parkingAmount ? ' · ' + c.parkingAmount + ' ' + c.parkingCurrency : ''),
     );
-  if (hasHours(c.category)) out.push('Время работы: ' + (c.opens || '—') + '–' + (c.closes || '—'));
+  if (hasHours(c.category)) out.push('Время работы: ' + hoursLabel(c));
   for (const k of categoryFields(c.category))
     out.push(k + ': ' + TRI_LABEL[c.facilityStatus[k]].toLowerCase());
   if (isLoading(c.category))
@@ -452,7 +455,10 @@ export function diffContent(a, b) {
   if(a?.checkedAt!==b?.checkedAt)out.push({label:'Подтверждение места',before:a?.checkedAt,after:b?.checkedAt});
   if(JSON.stringify(a?.photos||[])!==JSON.stringify(b?.photos||[]))out.push({label:'Фотографии',before:String(a?.photos?.length||0),after:String(b?.photos?.length||0)});
   if(!!a?.taskMuted!==!!b?.taskMuted)out.push({label:'Уточнение',before:'Активно',after:'Закрыто'});
+  const cycleChanged=allDay(a)!==allDay(b);
+  if(cycleChanged)out.push({label:'Время работы',before:hoursLabel(a),after:hoursLabel(b)});
   for (const k of CONTENT_KEYS) {
+    if(cycleChanged&&['opens','closes'].includes(k))continue;
     if (k === 'facilityStatus') {
       for (const f of FACILITIES) {
         const x = a?.facilityStatus?.[f] ?? 'unknown',
