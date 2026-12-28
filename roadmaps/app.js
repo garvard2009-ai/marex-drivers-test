@@ -5,7 +5,7 @@ import {monitor,count,explain,geoLimit,usage} from './services.js?v=13';
 import {duplicates,localList,permit,gpsPosition,checkVisit} from './driver-tools.js?v=13';
 import {missingFields,gaps,activity,week,picture,publishContent} from './road.js?v=13';
 import {searchAddress,clearAddressSearch} from './address-search.js?v=13';
-import {exploreView} from './explore.js?v=14';
+import {exploreView} from './explore.js?v=15';
 import names from './gazetteer.js?v=roadcities4';
 import {lookup,pair,fold} from './finder.js?v=13';
 import {belgianName,cityTest,cityPrefix,inKontich,localCity,cityOptions,cityShape} from './cities.js?v=13';
@@ -158,7 +158,7 @@ async function start() {
       renderLogin('Нет подключения к базе.');
       return;
     }
-    backend = await import('./firebase-backend.js?v=13');
+    backend = await import('./firebase-backend.js?v=15');
     await backend.connect((s) => {
       const old = state,
         oldRole = JSON.stringify(old.member),
@@ -464,17 +464,24 @@ function attachGallery(){
  if(!input)return;
  const draw=()=>{
    const photos=draft.c.photos||[],box=$('#road-gallery');
-   box.innerHTML=photos.map((s,i)=>'<button type="button" data-remove="'+i+'" aria-label="Удалить фотографию"><img alt="" src="'+s+'"><b>×</b></button>').join('');
+   box.innerHTML=photos.map((s,i)=>'<button type="button" data-remove="'+i+'" aria-label="Удалить фотографию"><img alt="" src="'+esc(s)+'"><b>×</b></button>').join('');
    input.disabled=photos.length>=3;$('#road-count').textContent=photos.length+' / 3';
-   box.onclick=e=>{const btn=e.target.closest('[data-remove]');if(btn){draft.c.photos.splice(+btn.dataset.remove,1);draw()}};
+   box.onclick=e=>{const btn=e.target.closest('[data-remove]');if(btn&&!draft.processing){draft.c.photos.splice(+btn.dataset.remove,1);draw()}};
  };
  draw();
  input.onchange=async()=>{
-  draft.processing=true;input.disabled=true;
+  draft.processing=true;input.disabled=true;$('#road-count').textContent='Сжатие…';
   try{
    const files=[...input.files];
    if(files.length+(draft.c.photos?.length||0)>3)throw Error('До трёх фотографий на точку');
-   for(const file of files){const s=await picture(file);if(!f.isConnected)return;(draft.c.photos??=[]).push(s)}
+   const added=[];
+   for(const file of files){
+    const s=await picture(file);
+    if(!f.isConnected)return;
+    if(!validImage(s))throw Error('Не удалось подготовить фото');
+    added.push(s);
+   }
+   draft.c.photos=[...(draft.c.photos||[]),...added];
   }catch(e){notify(e.message)}finally{draft.processing=false;if(f.isConnected){input.value='';draw()}}
  };
 }
@@ -847,7 +854,11 @@ function details(id) {
       (d !== null ? ' · ' + fmtDist(d) : '') +
       '</small></div>'+favoritesButton(id)+'</div>'+visitButton(p)+'<button class="blue" data-action="copyCoords">' +
       esc(formatCoordinates(c)) +
-      ' ⧉</button><button class="blue" data-show-map="'+esc(id)+'">На карте</button>'+tripButtons(p,R(),state.user.uid,esc)+clarification(p)+photoGrid(c)+
+      ' ⧉</button><button class="blue" data-show-map="'+esc(id)+'">На карте</button>'+tripButtons(p,R(),state.user.uid,esc)+
+      '<div class="point-manage">'+
+      (R().edit?'<button type="button" class="ghost" data-edit="'+esc(p.id)+'">'+(R().publish?'Изменить':'Предложить правку')+'</button>':'')+
+      (R().remove?'<button type="button" class="ghost danger" data-delete="'+esc(p.id)+'">Удалить точку</button>':'')+'</div>'+
+      (R().edit?'<button type="button" class="blue" data-photo-editor="'+esc(p.id)+'">'+(c.photos?.length?'Изменить фото · '+c.photos.length+' / 3':'＋ Добавить фото')+'</button>':'')+photoGrid(c)+clarification(p)+
       (rows ? '<div class="card pad facts">' + rows + '</div>' : '') +
       '<div class="section-title">Примечание</div><div class="card pad list-note">' +
       esc(clearNoteMarkup(parsed.note) || 'Нет текстового примечания') +
@@ -864,16 +875,6 @@ function details(id) {
       '</div></details><div class="stack" style="margin-top:11px"><details><summary>Описание и полная карточка</summary><div class="stack"><button class="ghost" data-action="copyDescription">Скопировать описание</button><button class="ghost" data-action="shareNote">Отправить описание</button><button class="ghost" data-action="share">Отправить всю карточку</button></div></details><button class="ghost wide" data-history="' +
       esc(p.id) +
       '">История изменений</button>' +
-      (R().edit
-        ? '<button class="ghost wide" data-edit="' +
-          esc(p.id) +
-          '">' +
-          (R().publish ? 'Редактировать точку' : 'Предложить правку') +
-          '</button>'
-        : '') +
-      (R().remove
-        ? '<button class="ghost danger wide" data-delete="' + esc(p.id) + '">Удалить точку</button>'
-        : '') +
       '</div>',
   );
   modalPoint = p; notePhotos=photos;
@@ -1026,7 +1027,7 @@ function form(category, existing = null, request = null, draft = null) {
           esc(parsed.note) +
           '</textarea>',
       ) +
-      '<div id="suggestions"></div><div class="inline" '+(extended?'':'hidden')+'><label class="photo-pick">＋ Фото <span id="road-count"></span><input id="road-images" type="file" accept="image/*" multiple></label><div class="road-photos" id="road-gallery"></div></div>' +
+      '<div id="suggestions"></div><section id="photo-editor"><label class="photo-pick ghost">＋ Добавить фото <span id="road-count" aria-live="polite"></span><input aria-label="Добавить фото" id="road-images" type="file" accept="image/*" multiple></label><div class="road-photos" id="road-gallery"></div><small>До трёх снимков. После публикации их увидят участники. Не добавляйте фото документов и личных данных.</small></section>' +
       (request || R().publish
         ? ''
         : field(
@@ -1276,7 +1277,7 @@ function admin() {
     (R().stats ? row('▥', 'Статистика', 'Активность', 'stats') : '') +
     (R().owner ? rowAction('▦', 'Конструктор карты', 'Слои, вопросы и блоки', 'layers') : '') +
     (R().transfer ? row('⇅', 'Импорт и экспорт', 'KML и JSON', 'transfer') : '') +
-    (R().remove ? row('×', 'Удаление точек', 'Выбор точек', 'bulk') : '') +
+    (R().remove ? row('×', 'Удаление точек', 'Выбрать несколько точек', 'bulk') : '<p class="tiny pad">Для удаления точек попросите владельца включить право «Удалять точки».</p>') +
     '</div>'+monitor(state)
   );
 }
@@ -1644,7 +1645,7 @@ function settings() {
 }
 function bulk() {
   return (
-    '<h1>Удаление точек</h1><p class="note danger">Удаление невозможно отменить внутри приложения; сделайте резервную копию.</p><button class="ghost wide" data-action="bulkAll">' +
+    '<h1>Удаление точек</h1><p class="note danger">Отменить удаление нельзя. Сначала сделайте резервную копию.</p><button class="ghost wide" data-action="bulkAll">' +
     (bulkSelected.size === state.points.length ? 'Снять все отметки' : 'Выбрать все') +
     '</button><button class="danger-btn wide" style="margin:8px 0" data-action="bulkDelete" ' +
     (bulkSelected.size ? '' : 'disabled') +
@@ -1746,6 +1747,33 @@ async function importFile(file) {
     fail(e);
   }
 }
+function confirmPointRemoval(id){
+  if(!R().remove)return notify('Нет права удалять точки');
+  const p=state.points.find(x=>x.id===id);
+  if(!p)return notify('Точка уже недоступна');
+  const fromDetails=$('#dialog').open&&modalPoint?.id===id;
+  const c=p.content;
+  const pending=state.requests.some(r=>r.status==='pending'&&r.pointId===id);
+  modal('Удалить точку?', '<div class="card pad removal-info"><strong>'+esc(c.name)+'</strong><span>'+
+    esc(titleOf(c.category))+'</span><span>'+esc(formatCoordinates(c))+'</span></div>'+
+    '<p>Точка исчезнет с карты у всех пользователей. Отменить удаление нельзя.</p>'+
+    (pending?'<p class="note danger">Есть правка на проверке. После удаления её нельзя будет одобрить.</p>':'')+
+    '<div class="point-manage"><button type="button" id="keep-point" class="ghost">Отмена</button>'+
+    '<button type="button" id="remove-point" class="danger-btn">Удалить</button></div>');
+  const cancel=$('#keep-point'),remove=$('#remove-point');
+  cancel.onclick=()=>fromDetails?details(id):close();
+  cancel.focus();
+  remove.onclick=()=>run(async()=>{
+    if(!R().remove)throw Error('Нет права удалять точки');
+    cancel.disabled=true;
+    try{
+      await backend.removePoints([id],p);
+      bulkSelected.delete(id);
+      if(remove.isConnected)close();
+      notify('Точка «'+c.name+'» удалена');
+    }finally{cancel.disabled=false}
+  },remove);
+}
 function deleteConfirm(ids) {
   if (!R().remove) return;
   modal(
@@ -1842,6 +1870,15 @@ document.addEventListener('click', (e) => {
     form(d.newLayer);
     return;
   }
+  if(d.photoEditor&&R().edit){
+    const p=state.points.find(x=>x.id===d.photoEditor);
+    if(!p)return notify('Точка недоступна');
+    form('',p);
+    const input=$('#road-images');
+    $('#photo-editor').scrollIntoView({block:'center'});
+    if(!input.disabled)input.click();
+    return;
+  }
   if (d.edit) {
     const selected=state.points.find(p=>p.id===d.edit);if(!selected)return notify('Точка недоступна');form('',selected);
     return;
@@ -1877,7 +1914,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.delete) {
-    deleteConfirm([d.delete]);
+    confirmPointRemoval(d.delete);
     return;
   }
   if (d.bulk) {
@@ -2357,7 +2394,7 @@ function quick(req) {
  <div class="request-head"><span class="badge pending">${r.kind === 'new' ? 'Новая точка' : 'Правка'}</span><b>Осталось · ${queue.length}</b></div>
  <h2>${esc(r.after.name)}</h2><p>${esc(titleOf(r.after.category))} · ${esc(formatCoordinates(r.after))}</p>
  <small>${esc(r.authorName)} · ${fmtDate(r.createdAt)}</small>
- <p>${esc(r.comment)}</p><div class="changes">${r.kind === 'new' ? esc(description(r.after)) : requestDiff(r)}</div>
+ <p>${esc(r.comment)}</p>${photoGrid(r.after)}<div class="changes">${r.kind === 'new' ? esc(description(r.after)) : requestDiff(r)}</div>
  <div class="split"><button class="ghost" data-request="${esc(r.id)}">Подробнее</button><button class="ghost" data-fix="${esc(r.id)}">Исправить</button></div>
  <div class="split"><button class="danger-btn" data-vote="no">✕ Отклонить</button><button class="primary" data-vote="yes">✓ Одобрить</button></div>
  <button class="blue wide" data-action="skip">← Нет · Пропустить · Да →</button></section>`;

@@ -78,6 +78,12 @@ export function exploreView({root,trip,fieldFilter,changeRule,leaflet,tiles,sear
      change.textContent=rights().publish?'Изменить':'Предложить правку';
      change.onclick=()=>edit(p);card.querySelector('.exp-actions').append(change);
    }
+   if(rights().remove){
+     const del=document.createElement('button');
+     del.type='button';del.className='ghost danger delete-place';
+     del.textContent='Удалить';del.dataset.delete=id;
+     card.querySelector('.exp-actions').append(del);
+   }
    if(center&&map){
      map.setView(c,Math.max(map.getZoom(),15),{animate:false});
      map.panBy([0,Math.max(0,Math.min(85,(card.offsetHeight-60)/2))],{animate:false});

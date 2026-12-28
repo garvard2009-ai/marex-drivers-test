@@ -575,15 +575,20 @@ export async function dismissTask(existing,fieldId){
    tx.set(pr,freshPoint(p,c,e));
  });
 }
-export async function removePoints(ids) {
+export async function removePoints(ids,expected=null) {
   requireRight('remove');
   for (const pointId of ids) {
     await runTransaction(db, async (tx) => {
       const pr = ref('points', pointId),
         ps = await tx.get(pr);
-      if (!ps.exists()) return;
-      const p = ps.data(),
-        e = id();
+      if (!ps.exists()){
+        if(expected)throw Error('Точка уже удалена');
+        return;
+      }
+      const p=ps.data();
+      if(expected&&(pointId!==expected.id||p.version!==expected.version||p.lastEventId!==expected.lastEventId))
+        throw Error('Точка изменилась. Откройте её заново и проверьте данные.');
+      const e=id();
       tx.set(ref('history', e), history('delete', pointId, { before: p.content }));
       tx.set(ref('deletions', pointId), {
         eventId: e,

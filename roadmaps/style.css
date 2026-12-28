@@ -1612,3 +1612,19 @@ dialog.viewer{margin:auto;padding:0;width:fit-content;background:#070c1e}
 .my-layer:has(input:checked){background:var(--blueSoft)}
 .my-footer{position:sticky;bottom:0;background:var(--surface);padding:8px 0}
 #my-error:not(:empty){display:block;color:var(--danger);padding-bottom:8px}
+.point-manage{display:flex;flex-wrap:wrap;gap:7px;margin:6px 0 10px}
+.point-manage:empty{display:none}
+.point-manage>button{flex:1 1 116px;min-width:0;min-height:44px;font-size:14px;padding:8px;white-space:normal}
+.removal-info{display:grid;gap:5px;line-height:1.35;overflow-wrap:anywhere}
+.removal-info span{font-size:14px;color:var(--muted)}
+.exp-place .exp-actions:has(.edit-place):has(.delete-place){grid-template-columns:repeat(3,minmax(0,1fr))}
+.exp-place .exp-actions:has(.delete-place)>button{min-width:0;white-space:normal;overflow-wrap:anywhere;padding:7px 3px;min-height:44px}
+@media(max-width:359px){.exp-place .exp-actions:has(.edit-place):has(.delete-place){grid-template-columns:repeat(2,minmax(0,1fr))}.exp-place .delete-place{grid-column:1/-1}}
+#photo-editor{margin:10px 0;scroll-margin:72px}
+#photo-editor small{display:block;color:var(--muted);font-size:12px;line-height:1.35}
+#dialog #photo-editor .photo-pick{justify-content:center;min-height:44px;overflow:hidden;padding:7px;flex-wrap:wrap}
+#photo-editor .photo-pick:focus-within{outline:2px solid var(--blue)}
+#photo-editor .photo-pick:has(input:disabled){opacity:.7}
+#photo-editor .photo-pick input{width:100%;height:100%}
+#photo-editor #road-gallery button{max-width:80px}
+#road-gallery b{display:grid;place-items:center;width:25px;height:25px}
