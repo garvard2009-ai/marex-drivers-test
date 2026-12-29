@@ -26,7 +26,7 @@ export function schemeSummary(s){
  const {pins,lines}=unpack(s);
  return [...names.filter((_,i)=>pins[i]),...(lines.length?['Линий · '+lines.length]:[])].join(' · ');
 }
-export function schemeMap({c,tiles,me,save}){
+export function schemeMap({c,tiles,me,save,drive}){
  const orig=c.scheme||'',dlg=document.createElement('dialog'),edit=!!save;
  let model=unpack(orig),mode=-1,stroke,selected=model.pins.findIndex(Boolean),observer;
  const undo=[];
@@ -34,16 +34,16 @@ export function schemeMap({c,tiles,me,save}){
  dlg.className='scheme-map';
  dlg.setAttribute('aria-label','Схема территории');
  dlg.innerHTML='<header><button class="blue leave">‹ Назад</button><strong>Схема территории</strong><button class="blue fit" aria-label="Показать всю схему">Обзор</button></header>'+
- '<div class="scheme-stage"><div class="scheme-base"></div><div class="ink" hidden></div><button class="scheme-gps" aria-label="Моя позиция" title="Моя позиция">◎</button></div>'+
+ '<div class="scheme-stage"><div class="scheme-base"></div><div class="scheme-sat"></div><div class="ink" hidden></div><button class="scheme-gps" aria-label="Моя позиция" title="Моя позиция">◎</button></div>'+
  '<footer><strong class="company"></strong><div class="scheme-tabs"></div>'+
  (edit?'<div class="scheme-tools"><button data-mode="-1">Карта</button><button data-mode="3">✎ Линия</button><button class="undo">↶ Отмена</button></div>':'')+
  '<div role="status" class="scheme-tip"></div>'+
- (edit?'<div class="scheme-actions"><button class="blue erase"></button><button class="primary commit">Сохранить схему</button></div>':'<button class="ghost wide copy-pin">Скопировать координаты</button>')+'</footer>';
+ (edit?'<div class="scheme-actions"><button class="blue erase"></button><button class="primary commit">Сохранить схему</button></div>':'<div class="scheme-actions"><button class="primary drive-pin">Поехать</button><button class="ghost copy-pin">Скопировать</button></div>')+'</footer>';
  document.body.append(dlg);dlg.showModal();
  q('.company').textContent=c.name||'Новая точка';
  const tip=q('.scheme-tip'),ink=q('.ink'),base=q('.scheme-base');
  const map=L.map(base,{zoomControl:true,maxZoom:19,zoomAnimation:false,worldCopyJump:true}).setView([c.lat,c.lng],17);
- tiles(map);
+ tiles(map,q('.scheme-sat'));
  const layer=L.layerGroup().addTo(map);
  function fit(){
    const pts=[[c.lat,c.lng],...model.pins.filter(Boolean),...model.lines.flat()];
@@ -107,6 +107,8 @@ export function schemeMap({c,tiles,me,save}){
    }else{
      const pt=model.pins[selected];
      tip.textContent=pt?names[selected]+' · '+pt.join(', '):'Схема проезда по территории';
+     q('.drive-pin').hidden=!pt||!drive;
+     q('.drive-pin').onclick=()=>drive({lat:pt[0],lng:pt[1]});
      q('.copy-pin').hidden=!pt||!c.canCopy;
      q('.copy-pin').onclick=async()=>{try{await navigator.clipboard.writeText(pt.join(', '));tip.textContent='Координаты скопированы'}catch{tip.textContent='Скопируйте вручную · '+pt.join(', ')}};
    }

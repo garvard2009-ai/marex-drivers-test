@@ -1,11 +1,11 @@
 // Independent map workspace. Every edit still goes through the normal point form.
-export function exploreView({root,trip,fieldFilter,changeRule,leaflet,tiles,searchBox,layers,getItems,position,esc,label,place,summary,details,share,resolve,changed,hint,isCity,notify,locate,allowed,rights,edit,add,placePin,glyph,visit,favoritesButton,visitButton,memory,arrival}){
+export function exploreView({root,trip,fieldFilter,changeRule,leaflet,tiles,searchBox,layers,getItems,position,esc,label,place,summary,details,share,resolve,changed,hint,isCity,notify,locate,allowed,rights,edit,add,placePin,glyph,visit,favoritesButton,visitButton,memory,arrival,remember}){
  let placing=false,awaitingId='',gpsToken=0;
  let observer,map,pins,chosen='',rows=[],layer=memory?.layers?new Set(memory.layers):null,value=memory?.query||'',limit=8,focusIndex=-1,closed=false,me=position;
  root.innerHTML='<section class="near-shell explorer"><div id="map" class="map-box">Загружаем карту…</div>'+
  '<div class="explore-top">'+searchBox('explore-search',value)+
  '<div class="explore-results" hidden></div></div>'+
- '<button class="layer-toggle" aria-label="Слои карты" aria-expanded="false"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7 12 2 22 7 12 12Z M2 12 12 17 22 12 M2 17 12 22 22 17"/></svg><small></small></button><section class="road-picker" hidden><div class="request-head"><strong>Слои карты</strong><button class="blue done">Готово</button></div><div class="road-chips"></div><div class="rule-filter"></div></section>'+
+ '<button class="layer-toggle" aria-label="Слои карты" aria-expanded="false"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7 12 2 22 7 12 12Z M2 12 12 17 22 12 M2 17 12 22 22 17"/></svg><small></small></button><section class="road-picker" hidden><div class="request-head"><strong>Слои карты</strong><button class="blue done">Готово</button></div><div class="base-picker"></div><div class="road-chips"></div><div class="rule-filter"></div></section>'+
  '<div class="explore-bottom"><div class="explore-buttons"><button class="exp-locate" aria-label="Моя позиция">◎</button>'+(rights().add?'<button class="exp-add" aria-label="Добавить точку">＋</button>':'')+'</div><div class="visit-hint" hidden><button class="visit-link"><strong></strong><small></small></button><button class="visit-hide" aria-label="Скрыть напоминание">×</button></div><div class="exp-place" hidden></div></div></section>';
  const el=s=>root.querySelector(s),field=el('#explore-search'),list=el('.explore-results'),card=el('.exp-place'),chips=el('.road-chips'),target=el('#map');
  let nearby;
@@ -172,12 +172,13 @@ export function exploreView({root,trip,fieldFilter,changeRule,leaflet,tiles,sear
    if(closed||!target.isConnected)return;
    target.replaceChildren();map=L.map(target,{zoomControl:false,preferCanvas:true,maxZoom:19}).setView([51,16],5);
    if(window.ResizeObserver){observer=new ResizeObserver(()=>map?.invalidateSize({pan:false}));observer.observe(target)}
-   tiles(map);pins=L.layerGroup().addTo(map);
+   tiles(map,el(".base-picker"));pins=L.layerGroup().addTo(map);
    map.on('moveend',paint);map.on('click',e=>{
     menu(false);if(placing){map.panTo(e.latlng,{animate:false});return}
     field.blur();closeList();hideCard();paint();
    });
    if(chosen)pick(chosen);else if(memory?.center)map.setView(memory.center,memory.zoom);else if(me)map.setView(me,17);else fit();paint();
+   map.on("moveend",()=>remember?.(map));
  }).catch(()=>{if(!closed){notify('Карта недоступна. Выберите точку из списка.');showList()}});
  if(el('.exp-add'))el('.exp-add').onclick=()=>add(value);
  function endPin(){

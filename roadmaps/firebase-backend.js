@@ -1,9 +1,9 @@
 import {count,explain} from './services.js?v=13';
 import {storage,mergeRows,visiblePoints,cursor} from './sync.js?v=13';
-import {permit} from './driver-tools.js?v=22';
+import {permit} from './driver-tools.js?v=23';
 import {extended} from './fields.js?v=13';
-import {publishContent} from './road.js?v=22';
-import { LAYERS, applyLayers, parseImport, prepareImport } from './core.js?v=22';
+import {publishContent} from './road.js?v=23';
+import { LAYERS, applyLayers, parseImport, prepareImport } from './core.js?v=23';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js';
 import {
   getAuth,
@@ -43,7 +43,7 @@ import {
   validId,
   id,
   contentEquals,
-} from './core.js?v=22';
+} from './core.js?v=23';
 let auth,
   db,
   current = null,
@@ -141,12 +141,13 @@ function syncMap(r,rev){
   session.history=history;
   session.points=visiblePoints(points,history);
   session.loading=!session.ready.points||!session.ready.history;
+  if(!session.loading)session.lastSync=Date.now();
   emit();
  };
  function save(){
    if(!dirty||!session.ready.points||!session.ready.history)return;
    dirty=false;
-   storage(cacheKey,'put',{points:session.points,history,at:baseline}).catch(()=>{session.cacheFailed=true});
+   storage(cacheKey,'put',{points:session.points,history,at:baseline,lastSync:session.lastSync}).catch(()=>{session.cacheFailed=true});
  }
  const hide=()=>{if(!closed&&document.hidden)save()};
  document.addEventListener('visibilitychange',hide);
@@ -199,7 +200,7 @@ function syncMap(r,rev){
   catch{session.cacheFailed=true}
   if(!live())return;
   if(saved&&Date.now()-saved.at<30*86400000&&Array.isArray(saved.points)&&Array.isArray(saved.history)){
-    baseline=saved.at;points=saved.points;history=saved.history;session.delta=true;render();
+    session.lastSync=saved.lastSync;baseline=saved.at;points=saved.points;history=saved.history;session.delta=true;render();
   }
   watch('history');watch('points');
  }
@@ -643,6 +644,11 @@ export async function removePoints(ids,expected=null) {
       const p=ps.data();
       if(expected&&(pointId!==expected.id||p.version!==expected.version||p.lastEventId!==expected.lastEventId))
         throw Error('Точка изменилась. Откройте её заново и проверьте данные.');
+      trashWrite(tx,pointId,p,pr);
+    });
+  }
+}
+function trashWrite(tx,pointId,p,pr){
       const e=id();
       tx.set(ref('history', e), history('delete', pointId, { before: p.content, reason:'RM21 '+JSON.stringify({
         originalAuthor:String(p.source?.meta?.originalAuthor||p.authorName||'').slice(0,160),
@@ -657,9 +663,28 @@ export async function removePoints(ids,expected=null) {
         createdAt: serverTimestamp(),
       });
       tx.delete(pr);
-    });
-  }
+
 }
+export async function mergePoints(keep,drop,content){
+  requireRight('owner');
+  const uid=current.uid;
+  if(keep.id===drop.id||keep.content.category!==drop.content.category)throw Error('Проверьте выбранные точки');
+  const after=normalizeContent(publishContent(content,keep.content));
+  await runTransaction(db,async tx=>{
+    const a=ref('points',keep.id),b=ref('points',drop.id);
+    const first=await tx.get(a),second=await tx.get(b);
+    requireRight('owner');
+    if(uid!==current.uid)throw Error('Смена пользователя');
+    verifyBase(keep,first.data());verifyBase(drop,second.data());
+    if(!contentEquals(first.data(),after)){
+      const e=id();
+      tx.set(ref('history',e),history('edit',keep.id,{before:first.data().content,after}));
+      tx.set(a,freshPoint(first.data(),after,e));
+    }
+    trashWrite(tx,drop.id,second.data(),b);
+  });
+}
+
 export async function setInvite(email, role, permissions) {
   requireRight('users');
   email = emailKey(email);

@@ -1,20 +1,23 @@
-import {schemeMap,schemeSummary} from './scheme.js?v=22';
-import {arrival} from './arrival.js?v=22';
+import {pack,unpackPersonal,snapshot,copies} from './recovery.js?v=23';
+import {candidates,combine,moveContent} from './management.js?v=23';
+import {imagery,rememberView,readView,saveView,setMemory} from './imagery.js?v=23';
+import {schemeMap,schemeSummary} from './scheme.js?v=23';
+import {arrival} from './arrival.js?v=23';
 import {deliveryQueue} from './outbox.js?v=18';
-import {allDay,hoursLabel} from './core.js?v=22';
+import {allDay,hoursLabel} from './core.js?v=23';
 import {listDrafts,draftSession,removeDraft,enqueue,listQueue} from './drafts.js?v=17';
-import {builder} from './builder.js?v=22';
+import {builder} from './builder.js?v=23';
 import {extended,customForm,readFields,answer,display,questions,input,matches} from './fields.js?v=13';
-import {tripButtons,tripAction,navChoices,navigators} from './navigation.js?v=13';
+import {tripButtons,tripAction,navChoices,navigators,routeLink,navPref} from './navigation.js?v=23';
 import {monitor,count,explain,geoLimit,usage} from './services.js?v=13';
-import {duplicates,localList,permit,gpsPosition,checkVisit} from './driver-tools.js?v=22';
-import {missingFields,gaps,activity,week,picture,publishContent} from './road.js?v=22';
+import {duplicates,localList,permit,gpsPosition,checkVisit} from './driver-tools.js?v=23';
+import {missingFields,gaps,activity,week,picture,publishContent} from './road.js?v=23';
 import {searchAddress,clearAddressSearch} from './address-search.js?v=13';
-import {exploreView} from './explore.js?v=22';
+import {exploreView} from './explore.js?v=23';
 import names from './gazetteer.js?v=roadcities4';
-import {lookup,pair,fold} from './finder.js?v=22';
+import {lookup,pair,fold} from './finder.js?v=23';
 import {belgianName,cityTest,cityPrefix,inKontich,localCity,cityOptions,cityShape} from './cities.js?v=13';
-import {recognize,showSuggestion,applySuggestions,mapsCSV,mapsKML} from './mymaps.js?v=22';
+import {recognize,showSuggestion,applySuggestions,mapsCSV,mapsKML} from './mymaps.js?v=23';
 import { firebaseConfig } from './firebase-config.js';
 import { geoapifyBrowserKey } from './geo-config.js?v=roadcities4';
 import {
@@ -48,7 +51,7 @@ import {
   prepareImport,
   contentEquals,
   validImage, splitAddressNote, composeAddressNote, addressText, clearNoteMarkup, notePhotoURLs,
-} from './core.js?v=22';
+} from './core.js?v=23';
 const parseCoordinates=s=>pair(s)||parseStrict(s);
 const $ = (s) => document.querySelector(s),
   esc = (s) =>
@@ -157,13 +160,14 @@ function renderLogin(error = '') {
       (error ? 'disabled' : '') +
       '><span class="google-g">G</span> Войти через Google</button>';
 }
+let backupFailed=false;
 async function start() {
   try {
     if (!firebaseConfig.projectId) {
       renderLogin('Нет подключения к базе.');
       return;
     }
-    backend = await import('./firebase-backend.js?v=22');
+    backend = await import('./firebase-backend.js?v=23');
     await backend.connect((s) => {
       const old = state,
         oldRole = JSON.stringify(old.member),
@@ -172,6 +176,9 @@ async function start() {
       if (s.error && s.error !== old.error) notify(s.error);
       if(R().manager&&s.user&&s.member&&s.ready?.points)checkUsage();
       const change = old.user?.uid !== s.user?.uid || oldRole !== newRole;
+      if(R().transfer&&s.ready?.points&&s.ready.history&&s.ready.layers&&s.ready.unlocated&&!s.error&&s.points.length)
+        snapshot(s).catch(()=>{if(!backupFailed){backupFailed=true;notify('Не удалось создать автокопию. Скачайте JSON вручную.')}});
+      if(!change&&R().moderate&&old.ready?.requests&&s.ready?.requests&&s.requests.some(r=>r.status==='pending'&&!old.requests.some(x=>x.id===r.id)))notify('Новая заявка на проверку');
       if (change) {
         if(old.user?.uid!==s.user?.uid||s.member?.publicMap)page='explore';
         disposeMap();mapMemory=null;criteria={};taskGPS=null;pos=null;close(true);clearTimeout(toastTimer);$('#toast').classList.remove('show');$('#toast').textContent='';
@@ -521,7 +528,7 @@ function outboxPage(){
  const uid=state.user.uid;
  let items;
  try{items=listQueue(uid)}catch{return '<p>Не удалось прочитать очередь на устройстве.</p>'}
- return '<h1>Ожидают отправки · '+items.length+'</h1>'+
+ return '<h1>Ожидают отправки · '+items.length+'</h1>'+portable()+
  (items.length?'<p class="tiny">Сохранено в этом браузере без срока удаления. Повторяем отправку, пока приложение открыто. Не очищайте данные сайта до подтверждения.</p>':'<div class="card pad"><strong>Очередь пуста</strong><p class="tiny">Здесь появятся точки и правки, которые ещё не дошли до сервера. Очередь видна только в том браузере и аккаунте, где вы сохранили изменения.</p></div>')+
  items.map(job=>{
    const c=job.c,q=job.outbox,working=deliveries.running(uid,job.id);
@@ -558,7 +565,7 @@ function draftsPage(){
  let records;
  try{records=listDrafts(state.user.uid)}catch{return '<p>Хранилище браузера недоступно.</p>'}
  return '<div class="request-head"><h1>Черновики · '+records.length+'</h1>'+(R().add?'<button class="blue" data-nav="add">＋ Новая точка</button>':'')+'</div>'+
- '<p class="tiny">Только для вашего аккаунта в этом браузере. При очистке данных сайта черновики удалятся. На карту и на проверку они не отправлены.</p>'+
+ portable()+'<p class="tiny">Только для вашего аккаунта в этом браузере. При очистке данных сайта черновики удалятся. На карту и на проверку они не отправлены.</p>'+
  (records.map(d=>{
    const c=d.c;
    return '<div class="card draft-item"><button class="row wide" data-resume="'+esc(d.id)+'">'+mark(layer(c.category))+
@@ -1531,18 +1538,114 @@ function historyPoint(id) {
       : '<div class="empty">История пока отсутствует</div>',
   );
 }
+function portable(){
+ return '<details class="card pad"><summary>Перенос на другое устройство</summary><p class="tiny">Файл содержит ваши черновики и очередь, включая фотографии. Откройте его под тем же аккаунтом. Существующие записи не заменяются. После переноса очереди нажмите «Повторить» вручную.</p><div class="split"><button class="ghost" data-personal="save">Скачать</button><button class="ghost" data-personal="load">Из файла</button></div></details>';
+}
+function personalTransfer(mode){
+ const uid=state.user.uid;
+ if(!R().write)return;
+ if(mode==='save')return download(pack(uid),'RoadMaps-personal.json','application/json');
+ const f=document.createElement('input');f.type='file';f.accept='.json,application/json';
+ f.onchange=async()=>{
+   try{
+     const file=f.files[0];if(!file)return;
+     if(file.size>16000000)throw Error('Файл слишком большой');
+     const text=await file.text();
+     if(uid!==state.user?.uid||!R().write||!confirm('Добавить записи в черновики и очередь на этом устройстве?'))return;
+     const r=unpackPersonal(uid,text);
+     render();notify('Черновики · '+(r.added-r.queued)+' · Очередь · '+r.queued+' · Уже есть · '+r.skipped+' · Ошибки · '+r.invalid);
+   }catch(e){render();fail(e)}
+ };f.click();
+}
+async function autoFiles(){
+ const uid=state.user.uid;
+ if(!R().transfer)return;
+ const records=await copies(uid);
+ if(uid!==state.user?.uid||!R().transfer)return;
+ modal('Автокопии карты','<p class="tiny">До трёх локальных копий. Снимок создаётся при первой полной синхронизации за день UTC. Очистка данных браузера удалит копии. Для восстановления скачайте JSON и откройте его через импорт.</p>'+
+ (records.map((r,i)=>'<button class="ghost wide" data-snapshot="'+i+'">'+esc(fmtDate(r.at))+' · '+r.size+' точек ↓</button>').join('')||'<p>На этом устройстве ещё нет копий.</p>'));
+ for(const b of document.querySelectorAll('[data-snapshot]'))b.onclick=()=>{
+   if(uid===state.user?.uid&&R().transfer){const x=records[b.dataset.snapshot];download(x.data,'RoadMaps-'+new Date(x.at).toISOString().slice(0,10)+'.json','application/json')}
+ };
+}
+function audit(){
+ if(!R().stats)return;
+ const rows=state.history.filter(h=>h.before||h.after).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+ let limit=60;
+ modal('Журнал точек','<input type="search" placeholder="Точка или участник" aria-label="Поиск по журналу" id="audit-search"><div id="audit-list"></div><button class="ghost wide" id="audit-more">Ещё</button>');
+ const input=$('#audit-search'),more=$('#audit-more'),live=new Set(state.points.map(p=>p.id));
+ function draw(){
+   const list=rows.filter(h=>fold([h.before?.name,h.after?.name,h.actorName].join(' ')).includes(fold(input.value)));
+   more.hidden=list.length<=limit;
+   $('#audit-list').innerHTML=list.slice(0,limit).map(h=>{
+     const action=live.has(h.pointId)?'data-point="'+esc(h.pointId)+'"':R().owner&&h.kind==='delete'&&h.public?'data-recover="'+esc(h.id)+'"':'disabled';
+     return '<button class="row wide" '+action+'><span class="fill"><strong>'+esc((h.after||h.before).name)+'</strong><small>'+esc(({delete:'Удаление',create:'Добавление',edit:'Правка',reject:'Отклонение',restore:'Возврат',approve:'Одобрение'})[h.kind]||h.kind)+' · '+esc(h.actorName)+' · '+esc(fmtDate(h.createdAt))+'</small></span></button>';
+   }).join('')||'<p>Нет записей</p>';
+ }
+ input.oninput=()=>{limit=60;draw()};more.onclick=()=>{limit+=60;draw()};draw();
+}
+function reviewDuplicates(){
+ if(!R().owner)return;
+ const pairs=candidates(state.points);
+ modal('Возможные дубли · '+pairs.length,'<p class="tiny">Точки одного слоя в пределах 30 м или с одинаковым названием в пределах 200 м. Разные въезды могут находиться рядом.</p>'+
+ (pairs.map(({keep,drop,m})=>'<button class="row wide" data-pair="'+esc(keep.id)+'" data-other="'+esc(drop.id)+'"><span class="fill"><strong>'+esc(keep.content.name)+' · '+esc(drop.content.name)+'</strong><small>'+esc(titleOf(keep.content.category))+' · '+Math.round(m)+' м</small></span>›</button>').join('')||'<p>Совпадений нет</p>'));
+}
+function previewMerge(a,b){
+ if(!R().owner)return;
+ const [keep,drop]=[a,b].map(id=>state.points.find(p=>p.id===id));
+ if(!keep||!drop||a===b)return notify('Обновите список точек');
+ let merged,issue;
+ try{
+   for(const id of [a,b]){
+     const local=localEdit(id);
+     if(local.pending||local.draft||state.requests.some(r=>r.pointId===id&&r.status==='pending'))throw Error('Сначала завершите текущие правки');
+   }
+   merged=combine(keep.content,drop.content);
+ }catch(e){issue=e.message}
+ modal('Сравнение точек',compareCards({before:keep.content,after:drop.content}).replace('>Было<','>Оставить<').replace('>Предложено<','>В корзину<')+
+ '<button class="ghost wide" data-pair="'+esc(b)+'" data-other="'+esc(a)+'">Поменять местами</button>'+
+ (merged?'<p>Сохранятся название и координаты первой точки. Вторая уйдёт в корзину.</p><div class="card pad"><strong>Результат</strong><p class="list-note">'+esc(description(merged))+'</p>'+photoGrid(merged)+planLink(merged)+'</div><button class="primary wide" id="merge-now">Объединить</button>':'<p class="note">'+esc(issue)+'</p>'));
+ if(merged)$('#merge-now').onclick=async e=>{
+   if(!confirm('Перенести «'+drop.content.name+'» в корзину и оставить «'+keep.content.name+'»?'))return;
+   const btn=e.currentTarget;btn.disabled=true;
+   try{await backend.mergePoints(keep,drop,merged);if(btn.isConnected)close();notify('Точки объединены')}catch(err){btn.disabled=false;fail(err)}
+ };
+}
+function bulkMove(){
+ if(!R().remove||!R().publish||!R().edit)return;
+ const category=$('#move-layer').value;
+ if(!LAYERS.some(l=>l.name===category&&!l.archived))return notify('Выберите действующий слой');
+ const jobs=[],uid=state.user.uid;
+ for(const p of state.points.filter(p=>bulkSelected.has(p.id)&&p.content.category!==category)){
+   const local=localEdit(p.id);
+   if(local.pending||local.draft||state.requests.some(r=>r.pointId===p.id&&r.status==='pending'))throw Error('Есть незавершённая правка · '+p.content.name);
+   jobs.push({base:{id:p.id,version:p.version,lastEventId:p.lastEventId,content:p.content},c:moveContent(p.content,category)});
+ }
+ if(!jobs.length||jobs.length>20)return notify('Выберите от 1 до 20 точек другого слоя');
+ if(!confirm('Отправить в очередь перенос в «'+titleOf(category)+'»?\n'+jobs.map(j=>j.c.name).join('\n')))return;
+ let n=0;
+ try{
+   for(const j of jobs){
+     const local=draftSession(uid,null,()=>({...j,coords:formatCoordinates(j.c),confirmed:true}),()=>{});
+     enqueue(local,j.c,'Перенос слоя',true);bulkSelected.delete(j.base.id);n++;
+   }
+ }finally{render();notify('В очереди · '+n+' из '+jobs.length);retrySaved()}
+}
+
 function admin() {
   return (
     '<h1>Админ-кабинет</h1><p class="subtitle">'+(R().owner?'Суперадминистратор · полный доступ':'Администратор · делегированные права')+'</p>'+
     (backend.local?'<p class="note">Личная версия. Роли сохраняются только на этом устройстве. Реальный доступ через Google не меняется.</p>':'')+
     '<div class="card">'+
     (R().users?row('♙','Пользователи','Добавить, назначить права, заблокировать','users','<span class="badge">'+state.invites.length+'</span>'):'')+
-    (R().moderate?row('✓','Заявки','Модерация','moderation'):'')+
+    (R().moderate?row('✓','Заявки','Модерация','moderation','<span class="badge">'+state.requests.filter(x=>x.status==='pending').length+'</span>'):'')+
+    (R().stats?rowAction('↻','Журнал точек','Поиск по участнику и названию','audit'):'')+
+    (R().owner?rowAction('≋','Возможные дубли','Сравнить и объединить','dupes'):'')+
     (R().stats ? row('▥', 'Статистика', 'Активность', 'stats') : '') +
     (R().owner ? rowAction('▦', 'Конструктор карты', 'Слои, вопросы и блоки', 'layers') : '') +
     (R().transfer ? row('⇅', 'Импорт и экспорт', 'KML и JSON', 'transfer') : '') +
     (R().owner?row('↶','Корзина','Восстановить удалённую точку','trash','<span class="badge">'+deletedRows().length+'</span>'):'')+
-    (R().remove ? row('×', 'Удаление точек', 'Выбрать несколько точек', 'bulk') : '<p class="tiny pad">Для удаления точек попросите владельца включить право «Удалять точки».</p>') +
+    (R().remove ? row('×', 'Групповые операции', 'Удаление или перенос точек', 'bulk') : '<p class="tiny pad">Для удаления точек попросите владельца включить право «Удалять точки».</p>') +
     '</div>'+monitor(state)
   );
 }
@@ -1628,6 +1731,7 @@ function inviteForm(inv = null) {
             .join('') +
           '</select>',
       ) +
+      (R().owner?'<button type="button" class="ghost wide" data-action="trusted">Шаблон «Доверенный водитель»</button><small>Роль администратора с прямой публикацией своих точек и правок. Без удаления, экспорта, статистики и управления другими участниками.</small>':'')+
       grantForm(inv) +
       (inv&&inv.role!=='blocked'?'<button type="button" class="ghost danger wide" data-ban="'+esc(inv.email)+'">Заблокировать</button>':'')+
       '<p class="note">'+(backend.local?'Проверка ролей на устройстве. Доступ в общую базу не выдаётся.':'Доступ по подтверждённому Google-аккаунту. Отправьте ссылку отдельно.')+'</p><button class="primary wide" type="submit">Сохранить доступ</button>' +
@@ -1641,10 +1745,12 @@ function inviteForm(inv = null) {
 }
 function stats() {
   const s = statistics(state.requests, state.points, state.history);
+  for(const x of s.people)x.score=activity(state.history,x.email);
+  s.people.sort((a,b)=>b.score-a.score);
   return (
     '<h1>Статистика</h1><p class="subtitle">Счётчики на основе опубликованных точек, заявок и решений</p><div class="card home-counter"><div><strong>' +
     s.imported +
-    '</strong><small>Исторических импортированных точек</small></div><span class="counter-icon">⇅</span></div><div class="section-title">Участники</div>' +
+    '</strong><small>Исторических импортированных точек</small></div><span class="counter-icon">⇅</span></div><div class="section-title">Участники по баллам</div>' +
     (s.people.length
       ? s.people
           .map(
@@ -1652,7 +1758,7 @@ function stats() {
               '<div class="card stats-card" style="margin-bottom:9px"><strong>' +
               esc(x.name) +
               '</strong><p class="tiny">' +
-              esc(x.email)+' · Баллы '+activity(state.history,x.email) +
+              esc(x.email)+' · Баллы '+x.score +
               '</p><div class="stats-grid"><div><b>' +
               x.added +
               '</b>Добавлено</div><div><b>' +
@@ -1700,6 +1806,7 @@ function transfer(){
  '<button class="primary wide" data-action="csv">Скачать слой CSV</button><p class="tiny">В Google Мои карты выберите широту и долготу, затем название. При повторном импорте сопоставьте по ID и загрузите весь слой. Отсутствующие строки могут удалиться. Сначала сохраните копию карты.</p></div>'+
  '<div class="section-title">Данные RoadMaps</div><div class="card">'+
  (R().owner?rowAction('✓','Разобрать примечания','Удобства, цены, часы и референсы','recognize'):'')+
+ rowAction('◷','Автокопии карты','На этом устройстве · до трёх копий','autoFiles')+
  rowAction('↓','Резервная копия JSON','Точки, версии, метаданные и записи без GPS','exportJson')+
  rowAction('↑','Восстановление и старые файлы','Предпросмотр без перезаписи конфликтов','importFile')+
  '</div><input type="file" id="file-input" accept=".kmz,.kml,.json,.csv" hidden>';
@@ -1874,7 +1981,7 @@ function settings() {
     esc(state.member.publicMap?'Общедоступная карта':ROLE_LABEL[state.member.role]) +
     '</span></div><p class="tiny">' +
     esc(state.user?.email || '') +
-    '</p></div>'+navChoices(state.user.uid,R().copy)+'<label class="my-layer arrival-pref"><input type="checkbox" id="rm-hints" '+(noticesEnabled()?'checked':'')+'><span>Я на месте<small>Подсказки после остановки. GPS используется только на открытой карте с вашим разрешением.</small></span></label>'+'<div class="section-title">Тема</div><div class="card">' +
+    '</p>'+(state.lastSync?'<small>Карта обновлена · '+esc(fmtDate(state.lastSync))+'</small>':'')+'</div>'+navChoices(state.user.uid,R().copy)+'<label class="my-layer arrival-pref"><input type="checkbox" id="rm-view" '+(rememberView(state.user.uid)?'checked':'')+'><span>Запоминать положение карты<small>Только последний центр и масштаб на этом устройстве</small></span></label><label class="my-layer arrival-pref"><input type="checkbox" id="rm-hints" '+(noticesEnabled()?'checked':'')+'><span>Я на месте<small>Подсказки после остановки. GPS используется только на открытой карте с вашим разрешением.</small></span></label>'+'<div class="section-title">Тема</div><div class="card">' +
     [
       ['system', 'Системная'],
       ['light', 'Светлая'],
@@ -1922,9 +2029,9 @@ function settings() {
 }
 function bulk() {
   return (
-    '<h1>Удаление точек</h1><p class="note danger">Владелец сможет вернуть удалённые точки из корзины. Сначала сделайте резервную копию.</p><button class="ghost wide" data-action="bulkAll">' +
+    '<h1>Групповые операции</h1><p class="note danger">Владелец сможет вернуть удалённые точки из корзины. Сначала сделайте резервную копию.</p><button class="ghost wide" data-action="bulkAll">' +
     (bulkSelected.size === state.points.length ? 'Снять все отметки' : 'Выбрать все') +
-    '</button><button class="danger-btn wide" style="margin:8px 0" data-action="bulkDelete" ' +
+    '</button>'+(R().publish&&R().edit&&bulkSelected.size?'<div class="card pad"><strong>Перенести в слой</strong>'+layerSelect('move','').replace('Все слои','Выберите слой')+'<button class="ghost wide" data-action="moveMany">Перенести выбранные</button><small>До 20 точек за один раз. Правки попадут в очередь.</small></div>':'')+'<button class="danger-btn wide" style="margin:8px 0" data-action="bulkDelete" ' +
     (bulkSelected.size ? '' : 'disabled') +
     '>Удалить ' +
     bulkSelected.size +
@@ -2091,9 +2198,28 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.disabled) return;
   const d = b.dataset;
+  try{
+    if(d.action==='trusted'&&R().owner){
+      const f=$('#invite-form');
+      f.elements.role.value='admin';resetGrants('admin');
+      for(const k of Object.keys(adminPermissions))f.elements[k].checked=k==='publish';
+      notify('Проверьте права и нажмите «Сохранить доступ»');return;
+    }
+    if(d.personal)return personalTransfer(d.personal);
+    if(d.action==='autoFiles')return void autoFiles().catch(fail);
+    if(d.action==='audit')return audit();
+    if(d.action==='dupes')return reviewDuplicates();
+    if(d.pair)return previewMerge(d.pair,d.other);
+    if(d.action==='moveMany')return bulkMove();
+  }catch(err){fail(err);return}
   if(d.plan){
     const c={name:d.company,scheme:d.plan,lat:+d.plat,lng:+d.plng,canCopy:R().copy};
-    loadLeaflet().then(()=>{if(b.isConnected&&R().active)schemeMap({c,tiles,me:pos})}).catch(fail);return;
+    loadLeaflet().then(()=>{if(b.isConnected&&R().active)schemeMap({c,tiles,me:pos,drive:content=>{
+      const user=state.user;if(!user||!R().active)return;
+      const link=routeLink(navPref(user.uid),content);
+      if(link)window.open(link,'_blank','noopener,noreferrer');
+      else tripAction({drive:'pin'},{user,points:[{id:'pin',content}]},R(),copy,notify,esc);
+    }})}).catch(fail);return;
   }
   if(d.recover)return recoverPreview(d.recover);
   if(d.retryPoint||d.dropPoint)return queueAction(d);
@@ -2379,6 +2505,10 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   const t = e.target;
+  if(t.id==='rm-view'){
+   try{setMemory(state.user.uid,t.checked);notify('Настройка сохранена')}catch{t.checked=!t.checked;notify('Нет доступа к памяти устройства')}
+   return;
+  }
   if(t.id==='rm-hints'){
    try{localStorage.setItem('rm-hints:'+state.user.uid,t.checked?'on':'off');notify('Настройка сохранена')}
    catch{t.checked=!t.checked;notify('Не удалось сохранить настройку')}return;
@@ -2620,7 +2750,7 @@ function homeSearch(v) {
       nav('points');searchChanged(v);
     };
 }
-function tiles(m) {
+function tiles(m,host) {
  let warned=false,errors=0;
  const layer=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
    maxZoom:19,updateWhenIdle:true,updateWhenZooming:false,keepBuffer:2,detectRetina:false,
@@ -2635,6 +2765,10 @@ function tiles(m) {
  });
  layer.on('load',()=>{if(!errors)warned=false;errors=0});
  layer.addTo(m);
+ imagery(m,host,message=>{
+   const tip=host?.closest('.scheme-map')?.querySelector('.scheme-tip');
+   if(tip)tip.textContent=message;else notify(message);
+ },count);
 }
 async function catalogMap() {
   const el = $('#map');
@@ -3060,7 +3194,7 @@ function mountExplorer(root){
  explorer=exploreView({
  arrival:(box,points,available)=>noticesEnabled()&&navigator.geolocation?arrival({box,uid:state.user.uid,points,available:()=>available()&&!$('#dialog').open&&!document.querySelector('.scheme-map[open]'),open:details,
  questions:p=>state.requests.some(r=>r.pointId===p.id&&r.status==='pending')||localEdit(p.id).pending?[]:gaps(clarificationContent(p))}):null,
- root,fieldFilter,changeRule:(id,value)=>{if(id==='layer')criteria=value?{layer:value}:{};else criteria[id]=value},trip:p=>tripButtons(p,R(),state.user.uid,esc),glyph,visit,favoritesButton,visitButton,memory:mapMemory,leaflet:loadLeaflet,tiles,searchBox,layers:mapLayers,position:pos,esc,details,notify,
+ root,fieldFilter,changeRule:(id,value)=>{if(id==='layer')criteria=value?{layer:value}:{};else criteria[id]=value},trip:p=>tripButtons(p,R(),state.user.uid,esc),glyph,visit,favoritesButton,visitButton,memory:mapMemory||readView(state.user.uid),remember:((uid)=>m=>saveView(uid,m))(state.user.uid),leaflet:loadLeaflet,tiles,searchBox,layers:mapLayers,position:pos,esc,details,notify,
  rights:R,add:addFromMap,placePin:beginDraft,edit:p=>{if(R().edit)form('',p)},
  locate:v=>{pos=v},allowed:()=>R().share,changed:searchChanged,hint:renderCityHint,isCity:v=>!!currentCity(v),resolve:resolveCity,
  getItems:(value,layer)=>lookup(filteredMap(layer),{query:value,city:currentCity(value)}),

@@ -38,10 +38,15 @@ export function tripAction(d,{points,user},r,copy,notify,esc){
  }else{
    const box=document.createElement('dialog');box.className='nav-sheet';
    box.innerHTML='<form method="dialog"><div class="request-head"><strong>Поехать</strong><button class="ghost" aria-label="Закрыть">×</button></div><p>'+esc(text)+'</p><div class="stack">'+
-     Object.entries(navigators).map(([k,v])=>{const url=routeLink(k,c);return url?'<a class="ghost" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+v+' ↗</a>':''}).join('')+
-     (r.copy?'<button value="copy" class="ghost">Копировать для Sygic Truck</button>':'')+'</div><p class="tiny">Проверьте ограничения для грузовика. Выбор по умолчанию доступен в профиле.</p></form>';
+     Object.entries(navigators).map(([k,v])=>{const url=routeLink(k,c);return url?'<a class="ghost" data-kind="'+k+'" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+v+' ↗</a>':''}).join('')+
+     (r.copy?'<button data-kind="clipboard" value="copy" class="ghost">Копировать для Sygic Truck</button>':'')+'</div><label class="my-layer"><input type="checkbox">Запомнить выбор</label><p class="tiny">Проверьте ограничения для грузовика. Выбор по умолчанию доступен в профиле.</p></form>';
    document.body.append(box);box.onclose=()=>box.remove();
-   box.onclick=e=>{if(e.target.closest('a,button[aria-label]')){if(!e.target.closest('a'))e.preventDefault();box.close()}if(e.target.value==='copy'){e.preventDefault();box.close();copy(text)}};
+   box.onclick=e=>{
+     const kind=e.target.closest('[data-kind]')?.dataset.kind;
+     if(kind&&box.querySelector('input').checked){
+       try{localStorage.setItem('rm-nav:'+user.uid,kind)}catch{notify('Выбор не сохранён')}
+     }
+     if(e.target.closest('a,button[aria-label]')){if(!e.target.closest('a'))e.preventDefault();box.close()}if(e.target.value==='copy'){e.preventDefault();box.close();copy(text)}};
    box.showModal();
  }
  return true;

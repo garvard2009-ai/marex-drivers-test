@@ -1,5 +1,5 @@
-import {distance} from './core.js?v=22';
-import {unpack} from './scheme.js?v=22';
+import {distance} from './core.js?v=23';
+import {unpack} from './scheme.js?v=23';
 
 export function stopSample(prev,coords,now){
  const {latitude:lat,longitude:lng,accuracy,speed}=coords;
