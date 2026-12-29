@@ -239,6 +239,7 @@ $('#dialog').addEventListener('cancel', (e) => {
   close();
 });
 function nav(p) {
+  if(p==='tasks')taskGPS=null;
   if (p === 'add') {
     if (!R().add) return;
     if(page==='explore'&&explorer){addFromMap(explorer.value());return}
@@ -483,7 +484,7 @@ setInterval(()=>retrySaved(),30000);
 function queueRow(){
  try{
   const n=listQueue(state.user.uid).length;
-  return n?row('◷','Ожидают отправки','','outbox','<span class="badge pending">'+n+'</span>'):'';
+  return row('↑','Ожидают отправки',n?'Сохранено в этом браузере':'','outbox','<span class="badge'+(n?' has-queue':'')+'">'+n+'</span>');
  }catch{return '<p class="tiny danger">Хранилище устройства недоступно</p>'}
 }
 function outboxPage(){
@@ -491,7 +492,7 @@ function outboxPage(){
  let items;
  try{items=listQueue(uid)}catch{return '<p>Не удалось прочитать очередь на устройстве.</p>'}
  return '<h1>Ожидают отправки · '+items.length+'</h1>'+
- (items.length?'<p class="tiny">Сохранено в этом браузере без срока удаления. Повторяем отправку, пока приложение открыто. Не очищайте данные сайта до подтверждения.</p>':'<div class="card empty">Все точки отправлены</div>')+
+ (items.length?'<p class="tiny">Сохранено в этом браузере без срока удаления. Повторяем отправку, пока приложение открыто. Не очищайте данные сайта до подтверждения.</p>':'<div class="card pad"><strong>Очередь пуста</strong><p class="tiny">Здесь появятся точки и правки, которые ещё не дошли до сервера. Очередь видна только в том браузере и аккаунте, где вы сохранили изменения.</p></div>')+
  items.map(job=>{
    const c=job.c,q=job.outbox,working=deliveries.running(uid,job.id);
    return '<section class="card pad delivery"><strong>'+(job.base?'Правка · ':'Новая точка · ')+esc(c.name)+'</strong><small>'+esc(titleOf(c.category))+' · '+esc(formatCoordinates(c))+'</small>'+
@@ -550,21 +551,24 @@ function draftAction(d){
 }
 function reminderList(rows){
  const waiting=new Set(state.requests.filter(r=>r.status==='pending').map(r=>r.pointId));
- const picks=rows.filter(p=>!waiting.has(p.id)).slice(0,5);
- if(!picks.length)return '';
- return '<section class="card home-gaps"><div><strong>Нужно уточнить</strong><button class="blue" data-nav="tasks">Все · '+rows.length+' ›</button></div>'+
+ const queued=new Set();
+ if(rows.length)try{for(const job of listQueue(state.user.uid))if(job.base)queued.add(job.base.id)}catch{}
+ const picks=rows.filter(p=>!waiting.has(p.id)&&!queued.has(p.id)).slice(0,5);
+ const empty=!rows.length?(state.ready?.points===false?'Список новых точек пока недоступен.':'Пока нет новых точек, которые нужно уточнить.'):
+  rows.some(p=>queued.has(p.id))?'Правки ожидают отправки или проверки.':'Все уточнения уже на проверке.';
+ return '<section class="card home-gaps" aria-label="Нужно уточнить"><div><strong>Нужно уточнить</strong><button class="blue" data-nav="tasks">Все · '+rows.length+' ›</button></div>'+
+ (!picks.length?'<p class="tiny">'+empty+'</p>':'')+
  picks.map(p=>'<button class="row wide" data-point="'+esc(p.id)+'">'+mark(layer(p.content.category))+
- '<span class="fill"><strong>'+esc(p.content.name)+'</strong><small>'+esc(titleOf(p.content.category))+'</small><small>'+esc(gaps(clarificationContent(p)).join(' · '))+'</small></span><span class="arrow">›</span></button>').join('')+'</section>';
+ '<span class="fill"><strong>'+esc(p.content.name)+'</strong><small>'+esc([titleOf(p.content.category),splitAddressNote(p.content.notes).address.city].filter(Boolean).join(' · '))+'</small><small>'+esc(gaps(clarificationContent(p)).join(' · '))+'</small></span><span class="arrow">›</span></button>').join('')+'</section>';
 }
 function home(){
- const tasks=taskRows(),n=weekly().length,t=tasks.length,pending=state.requests.filter(r=>r.status==='pending').length;
+ const tasks=taskRows(),n=weekly().length,pending=state.requests.filter(r=>r.status==='pending').length;
  return '<div class="summary"><h1>Меню</h1><button class="count-week" data-nav="recent" aria-label="Новые точки за 7 дней">'+state.points.length.toLocaleString('ru')+' точек'+(n?' <b>+'+n+'</b>':'')+'</button></div>'+
  '<div class="card road-menu">'+row('⌖','Карта','','explore')+queueRow()+
  (R().write?row('✎','Черновики','','drafts','<span class="badge">'+draftCount()+'</span>'):'')+
  row('★','Избранное','','stars','<small>'+savedPoints('stars').length+'</small>')+
  row('◷','Недавно открытые','','opened')+
  row('▱','Слои','','layerPage','<small>'+activeLayers().length+'</small>')+
- row('✓','Нужно уточнить','','tasks','<span class="badge">'+t+'</span>')+
  (R().moderate?row('↳','На проверку','','moderation','<span class="badge">'+pending+'</span>'):R().write?row('↳','Мои заявки','','mine','<span class="badge">'+pending+'</span>'):'')+
  (R().manager?row('♛','Админ-кабинет','','admin'):'')+
  '</div>'+reminderList(tasks)+(R().add?'<button id="add-tab" class="road-plus" data-nav="add" aria-label="Добавить точку">＋</button>':'');

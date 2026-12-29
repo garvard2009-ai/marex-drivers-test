@@ -1652,3 +1652,9 @@ dialog.viewer{margin:auto;padding:0;width:fit-content;background:#070c1e}
 .delivery{margin-bottom:10px;overflow-wrap:anywhere}
 .delivery summary{cursor:pointer;color:var(--blue);padding:8px 0}
 .delivery .badge{white-space:normal;display:inline-block;margin:7px 0 0}
+#workspace .road-menu .badge.has-queue{background:#ffdf92;color:#6b3900}
+#workspace .road-menu .row[data-nav="outbox"]:has(.has-queue){background:#efa32214}
+#workspace .home-gaps{margin-bottom:12px}
+.home-gaps>p.tiny{padding:12px 14px;margin:0;line-height:1.45;font-size:14px}
+.home-gaps>div .blue{min-height:44px}
+#workspace .home-gaps .row{text-align:left;gap:10px;padding:9px 12px}
