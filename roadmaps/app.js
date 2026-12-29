@@ -1102,7 +1102,7 @@ function bindDraft(record,seed){
  const base=p?{id:p.id,version:p.version,lastEventId:p.lastEventId,content:p.content}:null;
  const local=model.local=draftSession(state.user.uid,record,()=>({
    ...(base?{base}:{}),
-   c:collect(f,false),coords:f.elements.coords.value,confirmed:!!model.confirmed&&model.confirmed===f.elements.coords.value,
+   suggestions:selectedSuggestions(),c:collect(f,false),coords:f.elements.coords.value,confirmed:!!model.confirmed&&model.confirmed===f.elements.coords.value,
    comment:f.elements.comment?.value??record?.comment??''
  }), (text,error=false)=>{status.textContent=text;status.classList.toggle('danger',error)});
  const change=e=>{if(e.target.name)local.change()};
@@ -1217,7 +1217,7 @@ function form(category, existing = null, request = null, draft = null, record=nu
     $('#coord-tools').append(note);
   }
   $('#open-place').onclick=()=>{const box=$('#road-lookup');box.hidden=!box.hidden;if(!box.hidden)$('#road-query').focus()};
-  attachGallery();locateInForm();suggestForm();setupCoordinates(record?record.confirmed:existing||request);
+  attachGallery();locateInForm();suggestForm(record?.suggestions);setupCoordinates(record?record.confirmed:existing||request);
   if(canDraft)bindDraft(record,draft);
 }
 function setupCoordinates(saved){
@@ -1271,7 +1271,9 @@ function collect(form, validate = true) {
     };
   readFields(layer(prev.category),c,d,validate);
   if (validate){
-    const value=normalizeContent({...c,...parseCoordinates(d.get('coords'))});
+    const selected=selectedSuggestions();
+    const final=selected.length?applySuggestions(c,matchingSuggestions(c,selected)):c;
+    const value=normalizeContent({...final,...parseCoordinates(d.get('coords'))});
     if(editDraft.existing&&(value.lat!==editDraft.existing.content.lat||value.lng!==editDraft.existing.content.lng))value.notes=String(d.get('notes')||'');
     return value;
   }
@@ -1622,19 +1624,31 @@ function exportMap(action){
  }
  }catch(e){fail(e)}
 }
-function suggestionRows(changes,idx){
- return changes.map((item,k)=>'<label class="suggestion"><input type="checkbox" data-row="'+idx+'" value="'+k+'"><span>'+esc(showSuggestion(item))+'<small>'+esc(item.excerpt)+'</small></span></label>').join('');
+// A suggestion can move when another field changes. Never select by row index.
+const suggestionId=(category,item)=>JSON.stringify([category,item.key,item.value]);
+function selectedSuggestions(){
+ return Array.from($('#suggestions').querySelectorAll('input:checked'),x=>x.value);
 }
-function suggestForm(){
+function matchingSuggestions(c,ids){
+ return recognize(c).changes.filter(item=>ids.includes(suggestionId(c.category,item)));
+}
+function suggestionRows(changes,idx,category,ids=[]){
+ return changes.map((item,k)=>{
+   const id=category?suggestionId(category,item):String(k);
+   return '<label class="suggestion"><input type="checkbox" data-row="'+idx+'" '+(category?'name="suggestion" ':'')+'value="'+esc(id)+'" '+(ids.includes(id)?'checked':'')+'><span>'+esc(showSuggestion(item))+'<small>'+esc(item.excerpt)+'</small></span></label>';
+ }).join('');
+}
+function suggestForm(ids){
  const f=$('#point-form');if(!f||!editDraft)return;
  const box=$('#suggestions'),now=collect(f,false),{changes,uncertain}=recognize(now);
- box.innerHTML=(changes.length?suggestionRows(changes,0)+'<button type="button" class="ghost wide">Подставить выбранное</button>':'')+(uncertain.length?'<p class="tiny">Проверьте вручную · '+esc(uncertain.join(', '))+'</p>':'');
+ box.innerHTML=(changes.length?suggestionRows(changes,0,now.category,ids??selectedSuggestions())+'<small>Отмеченные значения применятся при сохранении.</small><button type="button" class="ghost wide">Подставить выбранное</button>':'')+(uncertain.length?'<p class="tiny">Проверьте вручную · '+esc(uncertain.join(', '))+'</p>':'');
  const btn=box.querySelector('button');
  if(btn)btn.onclick=()=>{
- const selected=[...box.querySelectorAll('input:checked')].map(i=>changes[i.value]);
- const next=applySuggestions(collect(f,false),selected);
+ const c=collect(f,false),selected=matchingSuggestions(c,selectedSuggestions());
+ if(!selected.length)return notify('Сначала отметьте поля');
+ const next=applySuggestions(c,selected);
  $('#layer-fields').innerHTML=layerFields(next);editDraft.local?.change();
- suggestForm();
+ suggestForm([]);
  };
 }
 let lastReview=[];
