@@ -2382,7 +2382,7 @@ document.addEventListener('click', (e) => {
     const id=esc(p.id),notice=editNotice(p.id),pending=personalRequests().find(x=>x.pointId===p.id&&x.status==='pending');
     modal('Действия','<div class="stack tools24"><strong style="overflow-wrap:anywhere">'+esc(p.content.name)+'</strong>'+
      '<button class="ghost wide" data-star="'+id+'">'+(personal('stars').includes(p.id)?'★ Убрать из избранного':'☆ В избранное')+'</button>'+
-     (notice||(pending?'<button class="ghost wide" data-request="'+esc(pending.id)+'">Правка на проверке</button>':R().edit?'<button class="ghost wide" data-edit="'+id+'">'+(R().publish?'Изменить информацию':'Предложить правку')+'</button><button class="ghost wide" data-photo-editor="'+id+'">Фотографии</button>':''))+
+     (notice||(pending?'<button class="ghost wide" data-request="'+esc(pending.id)+'">Правка на проверке</button>':R().edit?'<button class="ghost wide" data-edit="'+id+'">'+(R().publish?'Редактировать':'Предложить правку')+'</button><button class="ghost wide" data-photo-editor="'+id+'">Фотографии</button>':''))+
      visitButton(p)+(R().share?'<button class="ghost wide" data-action="share">Отправить всю карточку</button>':'')+
      '<button class="ghost wide" data-history="'+id+'">История изменений</button>'+
      (R().remove?'<button class="ghost danger wide" data-delete="'+id+'">Удалить точку</button>':'')+'</div>');
