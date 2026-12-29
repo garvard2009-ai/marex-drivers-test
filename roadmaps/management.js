@@ -1,5 +1,5 @@
-import {normalizeContent} from './core.js?v=23';
-import {duplicates} from './driver-tools.js?v=23';
+import {normalizeContent} from './core.js?v=24';
+import {duplicates} from './driver-tools.js?v=24';
 export function candidates(points){
  const buckets=new Map(),pairs=[];
  for(const p of points){

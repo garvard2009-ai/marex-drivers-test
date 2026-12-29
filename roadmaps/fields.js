@@ -1,5 +1,5 @@
 // Enable only after publishing compatible Firestore validation.
-export const extended=false;
+export const extended=true;
 export const types={tri:'Да / Нет',text:'Текст',number:'Число',one:'Один вариант',many:'Несколько вариантов',time:'Время',money:'Стоимость',tel:'Телефон',url:'Ссылка',rating:'Оценка 1–5'};
 export const blocks={
  'Удобства':['Туалет','Душ','Вода','Стирка','Wi-Fi'],

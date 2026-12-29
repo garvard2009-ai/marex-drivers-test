@@ -1,6 +1,6 @@
 import {storage} from './sync.js?v=13';
 import {listDrafts,listQueue} from './drafts.js?v=17';
-import {normalizeContent,makeBackup} from './core.js?v=23';
+import {normalizeContent,makeBackup} from './core.js?v=24';
 const format='RoadMaps-personal-1';
 export function pack(uid){
  return JSON.stringify({format,uid,items:[...listDrafts(uid),...listQueue(uid)]});

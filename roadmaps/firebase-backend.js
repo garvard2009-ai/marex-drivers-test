@@ -1,9 +1,9 @@
 import {count,explain} from './services.js?v=13';
 import {storage,mergeRows,visiblePoints,cursor} from './sync.js?v=13';
-import {permit} from './driver-tools.js?v=23';
-import {extended} from './fields.js?v=13';
-import {publishContent} from './road.js?v=23';
-import { LAYERS, applyLayers, parseImport, prepareImport } from './core.js?v=23';
+import {permit} from './driver-tools.js?v=24';
+import {extended} from './fields.js?v=24';
+import {publishContent} from './road.js?v=24';
+import { LAYERS, applyLayers, parseImport, prepareImport } from './core.js?v=24';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js';
 import {
   getAuth,
@@ -43,7 +43,7 @@ import {
   validId,
   id,
   contentEquals,
-} from './core.js?v=23';
+} from './core.js?v=24';
 let auth,
   db,
   current = null,
@@ -508,7 +508,7 @@ export async function sendQueued(uid,job){
  }
  if(!LAYERS.some(l=>l.name===job.c.category&&!l.archived))
    throw Object.assign(Error('Слой недоступен'),{code:'permission-denied'});
- const content=normalizeContent(job.c);
+ const content=normalizeContent(extended?publishContent(job.c,base?.content):job.c);
  const target=ref(direct?'history':'requests',token);
  const receipt=async()=>{
    let s;
@@ -519,7 +519,7 @@ export async function sendQueued(uid,job){
    }
    if(!s?.exists()||s.metadata?.hasPendingWrites||s.metadata?.fromCache)return false;
    const d=s.data();
-   if(d.pointId!==pointId||d.kind!==(base?'edit':direct?'create':'new')||(direct?d.actorUid:d.authorUid)!==uid||!contentEquals(d.after,content))
+   if(d.pointId!==pointId||d.kind!==(base?'edit':direct?'create':'new')||(direct?d.actorUid:d.authorUid)!==uid||(!contentEquals(d.after,content)&&!contentEquals(d.after,job.c)))
      throw Error('Конфликт данных. Проверьте отправленные точки.');
    return true;
  };

@@ -1,4 +1,4 @@
-import {distance} from './core.js?v=23';
+import {distance} from './core.js?v=24';
 import {unpack} from './scheme.js?v=23';
 
 export function stopSample(prev,coords,now){

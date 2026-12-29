@@ -1,5 +1,5 @@
-import {LAYERS} from './core.js?v=23';
-import {questions,answer} from './fields.js?v=13';
+import {LAYERS} from './core.js?v=24';
+import {questions,answer} from './fields.js?v=24';
 export function missingFields(c){
  if(!c.roadNew||c.taskMuted)return [];
  const l=LAYERS.find(l=>l.name===c.category);

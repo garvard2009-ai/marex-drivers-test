@@ -1,5 +1,5 @@
-import {extended,escapeHtml as e,types,blocks,preset,questions,input,customForm} from './fields.js?v=13';
-import {picture} from './road.js?v=23';
+import {extended,escapeHtml as e,types,blocks,preset,questions,input,customForm} from './fields.js?v=24';
+import {picture} from './road.js?v=24';
 export function layerRecord(l){
  const {name,title,icon,color,image,archived,fields,rules}=l;
  return {key:name,title:title||name,icon,color,...(image?{image}:{}),archived:!!archived,fields:structuredClone(fields||[]),rules:structuredClone(rules||{})};
@@ -14,6 +14,7 @@ export function checkLayers(rows){
  };
  check(rows,'Слои');
  for(const l of rows){
+   if(l.fields.length>512)throw Error('До 512 дополнительных вопросов в одном слое');
    check(questions(l),l.title);
    for(const f of l.fields)if(['one','many'].includes(f.type)&&f.options.length<2)throw Error('Нужно хотя бы два варианта · '+f.title);
  }

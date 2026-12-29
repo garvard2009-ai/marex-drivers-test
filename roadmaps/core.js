@@ -1,5 +1,5 @@
 import {unpack,schemeSummary} from './scheme.js?v=23';
-import {normalizeAnswers,questions,display,answer} from './fields.js?v=13';
+import {normalizeAnswers,questions,display,answer} from './fields.js?v=24';
 export const LAYERS = [
   ['Парковки', '🅿', '#2563eb'],
   ['Парковки Jenty', '🅿', '#7c3aed'],

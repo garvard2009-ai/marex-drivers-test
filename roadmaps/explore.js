@@ -5,7 +5,7 @@ export function exploreView({root,trip,fieldFilter,changeRule,leaflet,tiles,sear
  root.innerHTML='<section class="near-shell explorer"><div id="map" class="map-box">Загружаем карту…</div>'+
  '<div class="explore-top">'+searchBox('explore-search',value)+
  '<div class="explore-results" hidden></div></div>'+
- '<button class="layer-toggle" aria-label="Слои карты" aria-expanded="false"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7 12 2 22 7 12 12Z M2 12 12 17 22 12 M2 17 12 22 22 17"/></svg><small></small></button><section class="road-picker" hidden><div class="request-head"><strong>Слои карты</strong><button class="blue done">Готово</button></div><div class="base-picker"></div><div class="road-chips"></div><div class="rule-filter"></div></section>'+
+ '<button class="layer-toggle" aria-label="Слои карты" aria-expanded="false"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7 12 2 22 7 12 12Z M2 12 12 17 22 12 M2 17 12 22 22 17"/></svg><small></small></button><section class="road-picker" hidden><div class="request-head"><strong>Слои карты</strong><button class="blue done">Готово</button></div><div class="base-picker"></div><button class="blue wide" data-action="personalLayers">Настроить мои слои</button><div class="road-chips"></div><div class="rule-filter"></div></section>'+
  '<div class="explore-bottom"><div class="explore-buttons"><button class="exp-locate" aria-label="Моя позиция">◎</button>'+(rights().add?'<button class="exp-add" aria-label="Добавить точку">＋</button>':'')+'</div><div class="visit-hint" hidden><button class="visit-link"><strong></strong><small></small></button><button class="visit-hide" aria-label="Скрыть напоминание">×</button></div><div class="exp-place" hidden></div></div></section>';
  const el=s=>root.querySelector(s),field=el('#explore-search'),list=el('.explore-results'),card=el('.exp-place'),chips=el('.road-chips'),target=el('#map');
  let nearby;
@@ -70,21 +70,9 @@ export function exploreView({root,trip,fieldFilter,changeRule,leaflet,tiles,sear
    const p=rows.find(x=>x.p.id===id)?.p;if(!p)return hideCard();
    if(center)visit(id);chosen=id;closeList();field.blur();card.hidden=false;
    const c=p.content;
-   card.innerHTML='<div class="near-card"><div class="near-card-head"><div class="fill"><strong>'+esc(c.name)+'</strong><small>'+esc(place(p,value))+'</small></div>'+favoritesButton(id)+'<button class="modal-close" aria-label="Закрыть">×</button></div>'+
-     '<p class="tiny">'+esc(summary(p))+'</p>'+visitButton(p)+trip(p)+'<div class="exp-actions"><button class="ghost">Подробнее</button></div></div>';
-   card.querySelector('.modal-close').onclick=()=>{hideCard();paint()};
-   card.querySelector('.exp-actions .ghost').onclick=()=>details(id);
-   if(rights().edit){
-     const change=document.createElement('button');change.className='ghost edit-place';
-     change.textContent=rights().publish?'Изменить':'Предложить правку';
-     change.onclick=()=>edit(p);card.querySelector('.exp-actions').append(change);
-   }
-   if(rights().remove){
-     const del=document.createElement('button');
-     del.type='button';del.className='ghost danger delete-place';
-     del.textContent='Удалить';del.dataset.delete=id;
-     card.querySelector('.exp-actions').append(del);
-   }
+   const send=rights().share?'<button class="mini-icon" aria-label="Отправить" data-send-coord="'+esc(id)+'"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4m-6.8 7 6.8 4"/></svg></button>':'';
+   card.innerHTML='<div class="near-card mini24"><div class="near-card-head"><div class="fill"><strong>'+esc(c.name)+'</strong><small>'+esc(place(p,value))+'</small></div>'+send+
+     '<button class="mini-icon" data-point-tools="'+esc(id)+'" aria-label="Другие действия">•••</button></div><p class="tiny">'+esc(summary(p))+'</p>'+trip(p)+'</div>';
    if(center&&map){
      map.setView(c,Math.max(map.getZoom(),15),{animate:false});
      map.panBy([0,Math.max(0,Math.min(85,(card.offsetHeight-60)/2))],{animate:false});
@@ -211,5 +199,5 @@ export function exploreView({root,trip,fieldFilter,changeRule,leaflet,tiles,sear
    if(!rows.some(r=>r.p.id===id)){changeRule('layer','');layer=null;value='';field.value='';changed('');refresh()}
    menu(false);pick(id);
  }
- return {memory:()=>({center:map?.getCenter(),zoom:map?.getZoom(),layers:layer?[...layer]:null,query:value}),reloadTiles(){map?.eachLayer(l=>{if(l instanceof L.TileLayer)l.redraw()})},go,refresh,pinMode,saved,markMe(point){me=point;paint()},layer:()=>layer?.size===1?[...layer][0]:'',value:()=>value,destroy(){closed=true;nearby?.destroy();viewport?.removeEventListener("resize",keyboard);observer?.disconnect();map?.remove();map=null}};
+ return {resetFilters(){layer=null;fillFilters();refresh()},memory:()=>({center:map?.getCenter(),zoom:map?.getZoom(),layers:layer?[...layer]:null,query:value}),reloadTiles(){map?.eachLayer(l=>{if(l instanceof L.TileLayer)l.redraw()})},go,refresh,pinMode,saved,markMe(point){me=point;paint()},layer:()=>layer?.size===1?[...layer][0]:'',value:()=>value,destroy(){closed=true;nearby?.destroy();viewport?.removeEventListener("resize",keyboard);observer?.disconnect();map?.remove();map=null}};
 }

@@ -1,4 +1,4 @@
-import {LAYERS,clearNoteMarkup,splitAddressNote,formatCoordinates,distance,validCoordinates} from './core.js?v=23';
+import {LAYERS,clearNoteMarkup,splitAddressNote,formatCoordinates,distance,validCoordinates} from './core.js?v=24';
 import {localCity,cityIndex,cityPrefix,inKontich} from './cities.js?v=13';
 
 export function pair(input){
