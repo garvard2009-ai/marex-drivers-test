@@ -1,4 +1,4 @@
-import {deliveryQueue} from './outbox.js?v=17';
+import {deliveryQueue} from './outbox.js?v=18';
 import {allDay,hoursLabel} from './core.js?v=17';
 import {listDrafts,draftSession,removeDraft,enqueue,listQueue} from './drafts.js?v=17';
 import {builder} from './builder.js?v=17';
@@ -161,7 +161,7 @@ async function start() {
       renderLogin('Нет подключения к базе.');
       return;
     }
-    backend = await import('./firebase-backend.js?v=17');
+    backend = await import('./firebase-backend.js?v=18');
     await backend.connect((s) => {
       const old = state,
         oldRole = JSON.stringify(old.member),
@@ -469,11 +469,11 @@ function refreshDelivery(){
 const deliveries=deliveryQueue({
  account:()=>R().active?state.user?.uid:null,
  send:(uid,job)=>backend.sendQueued(uid,job),
- allowed:job=>R().add&&R().publish===job.outbox.publish,
+ allowed:job=>R()[job.base?"edit":"add"]&&R().publish===job.outbox.publish,
  updated:refreshDelivery,notify
 });
 function retrySaved(online=false){
- if(R().add&&state.ready?.layers!==undefined)void deliveries.drain(online);
+ if(R().write&&state.ready?.layers!==undefined)void deliveries.drain(online);
 }
 window.addEventListener('online',()=>retrySaved(true));
 window.addEventListener('pageshow',()=>retrySaved());
@@ -494,11 +494,13 @@ function outboxPage(){
  (items.length?'<p class="tiny">Сохранено в этом браузере без срока удаления. Повторяем отправку, пока приложение открыто. Не очищайте данные сайта до подтверждения.</p>':'<div class="card empty">Все точки отправлены</div>')+
  items.map(job=>{
    const c=job.c,q=job.outbox,working=deliveries.running(uid,job.id);
-   return '<section class="card pad delivery"><strong>'+esc(c.name)+'</strong><small>'+esc(titleOf(c.category))+' · '+esc(formatCoordinates(c))+'</small>'+
+   return '<section class="card pad delivery"><strong>'+(job.base?'Правка · ':'Новая точка · ')+esc(c.name)+'</strong><small>'+esc(titleOf(c.category))+' · '+esc(formatCoordinates(c))+'</small>'+
    '<small>'+esc(fmtDate(job.updated))+' · '+(q.publish?'Публикация':'На согласование')+'</small>'+
    '<p class="badge pending">'+(working?'Отправляем…':esc(q.issue||'Сохранено на устройстве'))+'</p>'+
+   (job.base?'<details><summary>Сравнить с исходной точкой</summary>'+compareCards({before:job.base.content,after:c})+'</details>':'')+
    '<details><summary>Посмотреть данные</summary><p class="list-note">'+esc(description(c))+'</p>'+photoGrid(c)+(job.comment?'<p>'+esc(job.comment)+'</p>':'')+'</details>'+
-   '<div class="point-manage"><button class="primary" data-retry-point="'+esc(job.id)+'" '+(working||!R().add?'disabled':'')+'>Повторить</button>'+
+   (job.base&&q.next===null&&state.points.some(p=>p.id===job.base.id)?'<button class="blue" data-point="'+esc(job.base.id)+'">Открыть текущую точку</button>':'')+
+   '<div class="point-manage"><button class="primary" data-retry-point="'+esc(job.id)+'" '+(working||!R()[job.base?'edit':'add']?'disabled':'')+'>Повторить</button>'+
    '<button class="ghost danger" data-drop-point="'+esc(job.id)+'" '+(working?'disabled':'')+'>Удалить из очереди</button></div></section>';
  }).join('');
 }
@@ -521,28 +523,29 @@ function draftsShortcut(){
  return count>0?'<button type="button" class="ghost wide" data-nav="drafts">Продолжить черновик · '+count+'</button>':'';
 }
 function draftsPage(){
- if(!R().add)return '<p>Для добавления точек необходимо разрешение администратора.</p>';
+ if(!R().write)return '<p>Нет доступа к редактированию.</p>';
  let records;
  try{records=listDrafts(state.user.uid)}catch{return '<p>Хранилище браузера недоступно.</p>'}
- return '<div class="request-head"><h1>Черновики · '+records.length+'</h1><button class="blue" data-nav="add">＋ Новая точка</button></div>'+
+ return '<div class="request-head"><h1>Черновики · '+records.length+'</h1>'+(R().add?'<button class="blue" data-nav="add">＋ Новая точка</button>':'')+'</div>'+
  '<p class="tiny">Только для вашего аккаунта в этом браузере. При очистке данных сайта черновики удалятся. На карту и на проверку они не отправлены.</p>'+
  (records.map(d=>{
    const c=d.c;
    return '<div class="card draft-item"><button class="row wide" data-resume="'+esc(d.id)+'">'+mark(layer(c.category))+
-    '<span class="fill"><strong>'+esc(c.name?.trim()||'Без названия')+'</strong><small>'+esc(titleOf(c.category))+' · '+esc(fmtDate(d.updated))+'</small>'+
+    '<span class="fill"><strong>'+(d.base?'Правка · ':'')+esc(c.name?.trim()||'Без названия')+'</strong><small>'+esc(titleOf(c.category))+' · '+esc(fmtDate(d.updated))+'</small>'+
     '<small>'+esc(d.coords||'Без координат')+(c.photos?.length?' · Фото '+c.photos.length:'')+'</small>'+
     (c.notes?'<small>'+esc(c.notes.slice(0,100))+'</small>':'')+'</span><span class="arrow">›</span></button>'+
     '<button class="blue danger" data-discard="'+esc(d.id)+'">Удалить черновик</button></div>';
  }).join('')||'<div class="card empty">Пока нет черновиков. Начните добавлять точку, чтобы сохранить её здесь.</div>');
 }
 function draftAction(d){
- if(!R().add)return;
+ if(!R().write)return;
  try{
    const item=listDrafts(state.user.uid).find(x=>x.id===(d.resume||d.discard));
    if(!item){render();return notify('Черновик уже закрыт или удалён')}
    if(d.discard){
      if(confirm('Удалить личный черновик «'+(item.c.name?.trim()||item.coords||titleOf(item.c.category))+'»?')){removeDraft(state.user.uid,item);render()}
-   }else form(item.c.category,null,null,null,item);
+   }else if(!R()[item.base?'edit':'add'])notify('У вас нет права на эту операцию');
+   else form(item.c.category,item.base||null,null,null,item);
  }catch(e){fail(e)}
 }
 function reminderList(rows){
@@ -557,7 +560,7 @@ function home(){
  const tasks=taskRows(),n=weekly().length,t=tasks.length,pending=state.requests.filter(r=>r.status==='pending').length;
  return '<div class="summary"><h1>Меню</h1><button class="count-week" data-nav="recent" aria-label="Новые точки за 7 дней">'+state.points.length.toLocaleString('ru')+' точек'+(n?' <b>+'+n+'</b>':'')+'</button></div>'+
  '<div class="card road-menu">'+row('⌖','Карта','','explore')+queueRow()+
- (R().add?row('✎','Черновики','','drafts','<span class="badge">'+draftCount()+'</span>'):'')+
+ (R().write?row('✎','Черновики','','drafts','<span class="badge">'+draftCount()+'</span>'):'')+
  row('★','Избранное','','stars','<small>'+savedPoints('stars').length+'</small>')+
  row('◷','Недавно открытые','','opened')+
  row('▱','Слои','','layerPage','<small>'+activeLayers().length+'</small>')+
@@ -926,6 +929,20 @@ function newLayer() {
 }
 const labelData = (k, v) =>
   '<div class="data-row"><span>' + esc(k) + '</span><span>' + esc(v || '—') + '</span></div>';
+function localEdit(id){
+ try{
+   const uid=state.user.uid;
+   const pending=listQueue(uid).find(j=>j.base?.id===id);
+   return {pending,draft:listDrafts(uid).find(j=>j.base?.id===id)};
+ }catch{return {}}
+}
+function editNotice(id){
+ if(!R().edit)return '';
+ const {pending,draft}=localEdit(id);
+ if(pending)return '<button class="ghost wide" data-nav="outbox">Правка ожидает отправки ›</button>';
+ if(draft)return '<button class="ghost wide" data-resume="'+esc(draft.id)+'">Продолжить черновик правки ›</button>';
+ return '';
+}
 function details(id) {
   const p = state.points.find((x) => x.id === id);
   if (!p) {
@@ -964,7 +981,7 @@ function details(id) {
       (d !== null ? ' · ' + fmtDist(d) : '') +
       '</small></div>'+favoritesButton(id)+'</div>'+visitButton(p)+'<button class="blue" data-action="copyCoords">' +
       esc(formatCoordinates(c)) +
-      ' ⧉</button><button class="blue" data-show-map="'+esc(id)+'">На карте</button>'+tripButtons(p,R(),state.user.uid,esc)+
+      ' ⧉</button><button class="blue" data-show-map="'+esc(id)+'">На карте</button>'+tripButtons(p,R(),state.user.uid,esc)+editNotice(id)+
       '<div class="point-manage">'+
       (R().edit?'<button type="button" class="ghost" data-edit="'+esc(p.id)+'">'+(R().publish?'Изменить':'Предложить правку')+'</button>':'')+
       (R().remove?'<button type="button" class="ghost danger" data-delete="'+esc(p.id)+'">Удалить точку</button>':'')+'</div>'+
@@ -1081,7 +1098,10 @@ function layerFields(c,l=layer(c.category)) {
 }
 function bindDraft(record,seed){
  const f=$('#point-form'),model=editDraft,status=$('#draft-status');
+ const p=model.existing;
+ const base=p?{id:p.id,version:p.version,lastEventId:p.lastEventId,content:p.content}:null;
  const local=model.local=draftSession(state.user.uid,record,()=>({
+   ...(base?{base}:{}),
    c:collect(f,false),coords:f.elements.coords.value,confirmed:!!model.confirmed&&model.confirmed===f.elements.coords.value,
    comment:f.elements.comment?.value??record?.comment??''
  }), (text,error=false)=>{status.textContent=text;status.classList.toggle('danger',error)});
@@ -1105,7 +1125,17 @@ window.addEventListener('pagehide',flushDraft);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flushDraft()});
 function form(category, existing = null, request = null, draft = null, record=null) {
   if (request ? !R().moderate : existing ? !R().edit : !R().add) return;
-  const canDraft=!existing&&!request;
+  const canDraft=!request;
+  if(existing&&canDraft&&!record){
+    const local=localEdit(existing.id);
+    if(local.pending&&local.pending.outbox.next!==null){
+      nav('outbox');notify('Эта правка уже в очереди. Повторно вводить её не нужно.');return;
+    }
+    if(local.draft){
+      record=local.draft;
+      existing=record.base;
+    }
+  }
   const c = record ? structuredClone(record.c) : existing ? structuredClone(existing.content) : blankContent(category, draft ? (Number.isFinite(draft.lat)?draft:null) : pos);
   if(draft&&!existing){
    c.name=draft.name||'';
@@ -1177,7 +1207,7 @@ function form(category, existing = null, request = null, draft = null, record=nu
           ? 'Изменение опубликуется непосредственно.'
           : 'Точка или правка появится после утверждения.') +
       '</p><button class="primary wide" type="submit">' +
-      (request ? 'Утвердить с правками' : R().publish ? (canDraft?'Опубликовать точку':'Сохранить') : 'Отправить на проверку') +
+      (request ? 'Утвердить с правками' : R().publish ? (existing?'Сохранить':'Опубликовать точку') : 'Отправить на проверку') +
       '</button></form>',
   );
   editDraft = { existing, c, request };
@@ -1187,7 +1217,7 @@ function form(category, existing = null, request = null, draft = null, record=nu
     $('#coord-tools').append(note);
   }
   $('#open-place').onclick=()=>{const box=$('#road-lookup');box.hidden=!box.hidden;if(!box.hidden)$('#road-query').focus()};
-  attachGallery();locateInForm();suggestForm();setupCoordinates(existing||request||record?.confirmed);
+  attachGallery();locateInForm();suggestForm();setupCoordinates(record?record.confirmed:existing||request);
   if(canDraft)bindDraft(record,draft);
 }
 function setupCoordinates(saved){
@@ -2013,7 +2043,7 @@ document.addEventListener('click', (e) => {
     const p=state.points.find(x=>x.id===d.photoEditor);
     if(!p)return notify('Точка недоступна');
     form('',p);
-    const input=$('#road-images');
+    const input=$('#road-images');if(!input)return;
     $('#photo-editor').scrollIntoView({block:'center'});
     if(!input.disabled)input.click();
     return;
@@ -2307,27 +2337,16 @@ document.addEventListener('submit', (e) => {
       const c=collect(f);if(!duplicateOK(c,existing))return;
       if(model.local&&!activeLayers().some(l=>l.name===c.category))throw Error('Выберите действующий слой');
       const comment=new FormData(f).get('comment')||'';
-      let res;
-      if(model.local){
-        const uid=state.user.uid;
-        if(!R().add||model.local.uid!==uid)throw Error('Проверьте доступ к добавлению точек');
-        const job=enqueue(model.local,c,comment,R().publish);
-        close();
-        notify('Сохранено на устройстве · Ожидает отправки');
-        void deliveries.attempt(uid,job.id,true).then(result=>{
-          if(result?.status==='published'&&!result.recovered&&state.user?.uid===uid&&view&&view===explorer&&!$('#dialog').open&&mapLayers().some(l=>l.name===c.category))
-            view.saved(result.id,c,true);
-        });
-        return;
-      }
-      res=await backend.savePoint(c,existing,comment);
-      if(!f.isConnected)return;
+      if(existing&&contentEquals(existing,c))return notify('Изменений нет');
+      const uid=state.user.uid;
+      if(!model.local||!R()[existing?'edit':'add']||model.local.uid!==uid)throw Error('Проверьте доступ к точке');
+      const job=enqueue(model.local,c,comment,R().publish);
       close();
-      if(res.status==='published'&&view&&view===explorer){
-        if(!mapLayers().some(l=>l.name===c.category))return notify('Точка опубликована. Слой скрыт в «Моих слоях».');
-        view.saved(res.id||existing?.id,c,!existing);
-      }
-      notify(res.status === 'published' ? 'Точка опубликована' : 'Заявка отправлена на проверку');
+      notify(existing?'Правка сохранена на устройстве · Ожидает отправки':'Сохранено на устройстве · Ожидает отправки');
+      void deliveries.attempt(uid,job.id,true).then(result=>{
+        if(result?.status==='published'&&!result.recovered&&state.user?.uid===uid&&view&&view===explorer&&!$('#dialog').open&&mapLayers().some(l=>l.name===c.category))
+          view.saved(result.id,c,!existing);
+      });
     }, b);
   } else if (f.id === 'decision-form') {
     run(async () => {

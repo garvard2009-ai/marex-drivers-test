@@ -22,11 +22,11 @@ export function deliveryQueue({account,send,updated,notify,allowed}){
        result=await send(uid,job);
        if(!['pending','published'].includes(result?.status))throw Error('Нет подтверждения');
      }catch(e){
-       const limited=quota(e),blocked=['permission-denied','invalid-argument'].includes(e.code);
-       const issue=limited?'Лимит базы':blocked?'Проверьте права или доступность слоя':e.code==='offline'?'Нет сети':'Нет подтверждения сервера';
+       const conflict=e.code==='edit-conflict',limited=quota(e),blocked=conflict||['permission-denied','invalid-argument'].includes(e.code);
+       const issue=conflict?e.message:limited?'Лимит базы':blocked?'Проверьте права или доступность слоя':e.code==='offline'?'Нет сети':'Нет подтверждения сервера';
        const delay=blocked?null:limited?1800000:Math.min(900000,15000*2**Math.min(q.attempt,6));
        postpone(uid,job,issue,delay);
-       if(manual&&account()===uid)notify(issue+'. Точка сохранена в «Ожидают отправки».');
+       if((manual||conflict)&&account()===uid)notify(issue+(conflict?' ':'. ')+(job.base?'Правка':'Точка')+' в «Ожидают отправки».');
        return limited?'quota':'wait';
      }
      removeDraft(uid,job);

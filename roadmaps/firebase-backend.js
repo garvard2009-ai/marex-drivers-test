@@ -481,14 +481,20 @@ const freshPoint = (
   imported: p?.imported ?? imported,
   lastEventId: eventId,
 });
-// A queued creation has stable IDs across reloads, timeouts and tabs.
+function verifyBase(base,live){
+ if(!live||live.version!==base.version||live.lastEventId!==base.lastEventId||!contentEquals(live,base)){
+   throw Object.assign(Error(live?'Точка изменилась. Сравните версии.':'Точка удалена. Правка сохранена на устройстве.'),{code:'edit-conflict'});
+ }
+}
+// Use a distinct operation ID for each edit, targeting the original point.
 // Receipts are read from the server, never from an optimistic local snapshot.
 export async function sendQueued(uid,job){
  const direct=job.outbox.publish;
- const token='q_'+job.id;
+ const token='q_'+job.id,base=job.base??null,pointId=base?base.id:token;
+ if(base&&(!validId(pointId)||!Number.isInteger(base.version)||!base.content))throw Error('Повреждена версия точки');
  if(!validId(token)||typeof direct!=='boolean')throw Error('Некорректная запись очереди');
  function check(){
-   if(current?.uid!==uid||!rights(member).add||rights(member).publish!==direct)
+   if(current?.uid!==uid||!rights(member)[base?'edit':'add']||rights(member).publish!==direct)
      throw Error('Проверьте права на отправку точки');
  }
  check();
@@ -512,17 +518,17 @@ export async function sendQueued(uid,job){
    }
    if(!s?.exists()||s.metadata?.hasPendingWrites||s.metadata?.fromCache)return false;
    const d=s.data();
-   if(d.pointId!==token||(direct?d.actorUid:d.authorUid)!==uid||!contentEquals(d.after,content))
+   if(d.pointId!==pointId||d.kind!==(base?'edit':direct?'create':'new')||(direct?d.actorUid:d.authorUid)!==uid||!contentEquals(d.after,content))
      throw Error('Конфликт данных. Проверьте отправленные точки.');
    return true;
  };
- const result={status:direct?'published':'pending',id:token};
+ const result={status:direct?'published':'pending',id:pointId};
  if(await receipt())return {...result,recovered:true};
  check();
  try{
-   return await savePoint(content,null,job.comment,{uid,direct,token,check});
+   return await savePoint(content,base,job.comment,{uid,direct,token,check});
  }catch(e){
-   if(current?.uid===uid&&(e.code==='permission-denied'||e.message==='Конфликт версий')){
+   if(current?.uid===uid&&(e.code==='permission-denied'||e.code==='edit-conflict'||e.message==='Конфликт версий')){
      if(await receipt())return {...result,recovered:true};
    }
    throw e;
@@ -539,9 +545,9 @@ export async function savePoint(content, existing = null, comment = '',delivery=
       let base = null;
       if (existing) {
         const s = await tx.get(ref('points', pointId));
-        if (!s.exists() || s.data().version !== existing.version)
-          throw Error('Точка уже изменилась. Откройте её заново.');
-        base = s.data();
+        delivery?.check();
+        base=s.exists()?s.data():null;
+        verifyBase(existing,base);
       }
       const r = {
         kind: base ? 'edit' : 'new',
@@ -564,7 +570,7 @@ export async function savePoint(content, existing = null, comment = '',delivery=
       ps = await tx.get(pr);
     delivery?.check();
     let before = ps.exists() ? ps.data() : null;
-    if (existing ? !before || before.version !== existing.version : !!before) throw Error('Конфликт версий');
+    if(existing)verifyBase(existing,before);else if(before)throw Error('Конфликт версий');
     const e = delivery?.token??id(),
       h = history(before ? 'edit' : 'create', pointId, { before: before?.content ?? null, after: content });
     tx.set(ref('history', e), h);
