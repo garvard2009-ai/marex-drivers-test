@@ -22,7 +22,7 @@ import {
   getFirestore,
   collection,
   doc,
-  getDocFromServer,
+  getDocFromServer,getDocsFromServer,orderBy,limit,
   onSnapshot,
   setDoc,
   deleteDoc,
@@ -773,6 +773,22 @@ export async function importPoints(points, unlocated, onProgress = () => {}) {
   return { added, skipped, unlocated: unlocatedCount };
 }
 
+let lastVisit='';
+export async function recordVisit({id,...data}){
+ requireRight('active');
+ if(current.uid!==data.uid||member.publicMap)throw Error('Нет доступа');
+ const ref=doc(db,'marexV2Visits',id);
+ if(lastVisit===id)await setDoc(ref,data,{merge:true});
+ else {await setDoc(ref,{...data,start:serverTimestamp()});lastVisit=id}
+ count('write',1);
+}
+export async function readVisits(){
+ requireRight('owner');
+ const at=Date.now();
+ const snap=await getDocsFromServer(query(collection(db,'marexV2Visits'),where('start','>=',new Date(at-31*86400000)),orderBy('start','desc'),limit(1001)));
+ count('read',snap.docs.length);
+ return {at,capped:snap.docs.length>1000,rows:snap.docs.slice(0,1000).map(doc=>{const d=doc.data();return {...d,start:d.start.toMillis()}})};
+}
 export async function saveLayers(entries, expected) {
   requireRight('owner');
   await runTransaction(db, async (tx) => {

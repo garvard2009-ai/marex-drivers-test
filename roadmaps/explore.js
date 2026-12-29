@@ -178,11 +178,11 @@ export function exploreView({root,trip,fieldFilter,changeRule,leaflet,tiles,sear
    if(placing)return true;
    menu(false);gpsToken++;placing=true;closeList();hideCard();paint();
    el('.explorer').classList.add('placing');
-   el('.explorer').insertAdjacentHTML('beforeend','<div class="fixed-pin" aria-hidden="true"></div><div class="pin-confirm"><strong>Переместите карту под метку</strong><small>Можно нажать на нужное место</small><div class="split"><button class="ghost">Отмена</button><button class="primary">Выбрать</button></div></div>');
+   el('.explorer').insertAdjacentHTML('beforeend','<div class="fixed-pin" aria-hidden="true"></div><div class="pin-confirm"><strong>Шаг 1 из 4 · Поместите метку над точкой</strong><small>Можно нажать на нужное место</small><div class="split"><button class="ghost">Отмена</button><button class="primary">Подтвердить</button></div></div>');
    el('.pin-confirm .ghost').onclick=endPin;
    el('.pin-confirm .primary').onclick=()=>{
       map.stop();const point=map.getCenter().wrap();endPin();
-      if(rights().add)placePin({lat:+point.lat.toFixed(7),lng:+point.lng.toFixed(7)});
+      if(rights().add)placePin({mapConfirmed:true,lat:+point.lat.toFixed(7),lng:+point.lng.toFixed(7)});
    };
    return true;
  }

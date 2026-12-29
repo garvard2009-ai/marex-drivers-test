@@ -1,3 +1,6 @@
+import {planPreview} from './plan-preview.js?v=25';
+import {choice,setChoice,tracker} from './visits.js?v=25';
+import {periodBar,workReport,visitsReport} from './analytics.js?v=25';
 import {pack,unpackPersonal,snapshot,copies} from './recovery.js?v=24';
 import {candidates,combine,moveContent} from './management.js?v=24';
 import {imagery,rememberView,readView,saveView,setMemory} from './imagery.js?v=23';
@@ -13,7 +16,7 @@ import {monitor,count,explain,geoLimit,usage} from './services.js?v=13';
 import {duplicates,localList,permit,gpsPosition,checkVisit} from './driver-tools.js?v=24';
 import {missingFields,gaps,activity,week,picture,publishContent} from './road.js?v=24';
 import {searchAddress,clearAddressSearch} from './address-search.js?v=13';
-import {exploreView} from './explore.js?v=24';
+import {exploreView} from './explore.js?v=25';
 import names from './gazetteer.js?v=roadcities4';
 import {lookup,pair,fold} from './finder.js?v=24';
 import {belgianName,cityTest,cityPrefix,inKontich,localCity,cityOptions,cityShape} from './cities.js?v=13';
@@ -162,17 +165,19 @@ function renderLogin(error = '') {
 }
 let backupFailed=false;
 async function start() {
+  bindMetrics();
   try {
     if (!firebaseConfig.projectId) {
       renderLogin('Нет подключения к базе.');
       return;
     }
-    backend = await import('./firebase-backend.js?v=24');
+    backend = await import('./firebase-backend.js?v=25');
     await backend.connect((s) => {
       const old = state,
         oldRole = JSON.stringify(old.member),
         newRole = JSON.stringify(s.member);
       state = s;
+      syncConsent();
       if (s.error && s.error !== old.error) notify(s.error);
       if(R().manager&&s.user&&s.member&&s.ready?.points)checkUsage();
       const change = old.user?.uid !== s.user?.uid || oldRole !== newRole;
@@ -181,7 +186,7 @@ async function start() {
       if(!change&&R().moderate&&old.ready?.requests&&s.ready?.requests&&s.requests.some(r=>r.status==='pending'&&!old.requests.some(x=>x.id===r.id)))notify('Новая заявка на проверку');
       if (change) {
         if(old.user?.uid!==s.user?.uid||s.member?.publicMap)page='explore';
-        disposeMap();placesTerm='';mapMemory=null;criteria={};taskGPS=null;pos=null;close(true);clearTimeout(toastTimer);$('#toast').classList.remove('show');$('#toast').textContent='';
+        period=7;reportGeneration++;reportData=null;reportBusy=false;reportError='';disposeMap();placesTerm='';mapMemory=null;criteria={};taskGPS=null;pos=null;close(true);clearTimeout(toastTimer);$('#toast').classList.remove('show');$('#toast').textContent='';
         lastReview=[];clearAddressSearch();resetCity();homeValue='';trail = [];
         query = nearQuery = listLayer = nearLayer = '';
 
@@ -351,7 +356,7 @@ function render() {
   else if (page === 'moderation') out.innerHTML = moderation();
 
   else if (page === 'users') out.innerHTML = users();
-  else if (page === 'stats') out.innerHTML = stats();
+  else if (page === 'stats') out.innerHTML = businessStats();
   else if (page === 'transfer') out.innerHTML = transfer();
   else if (page === 'bulk') out.innerHTML = bulk();
   else {
@@ -372,6 +377,7 @@ function savedPoints(kind){
  return personal(kind).map(id=>byId.get(id)).filter(Boolean);
 }
 function visit(id){
+ metrics.interact('point');
  try{personal('opened',items=>[id,...items.filter(x=>x!==id)].slice(0,30))}catch{}
 }
 function placeRows(kind){
@@ -411,12 +417,12 @@ function planEditor(){
 function noticesEnabled(){
  try{return localStorage.getItem('rm-hints:'+state.user.uid)!=='off'}catch{return false}
 }
-function visitButton(p){
- if(!extended||!R().edit)return planLink(p.content);
- if(localEdit(p.id).pending)return planLink(p.content);
+function visitButton(p,withPlan=true){const link=withPlan?planLink(p.content):'';
+ if(!extended||!R().edit)return link;
+ if(localEdit(p.id).pending)return link;
  const c=p.content,ago=Date.now()-Date.parse(c.checkedAt);
  const pending=state.requests.some(r=>r.pointId===p.id&&r.status==='pending');
- return planLink(p.content)+'<div class="check-row">'+(R().edit?'<button type="button" class="ghost" data-checkin="'+esc(p.id)+'" '+(pending||ago<86400000?'disabled':'')+'>'+(pending?'На проверке':ago<86400000?'✓ Подтверждено':'◎ Я здесь')+'</button>':'')+
+ return link+'<div class="check-row">'+(R().edit?'<button type="button" class="ghost" data-checkin="'+esc(p.id)+'" '+(pending||ago<86400000?'disabled':'')+'>'+(pending?'На проверке':ago<86400000?'✓ Подтверждено':'◎ Я здесь')+'</button>':'')+
  '<small>'+(c.checkedAt?'Подтверждено · '+esc(fmtDate(c.checkedAt)):R().edit?'Подтвердить место по GPS':'')+'</small></div>';
 }
 function specialAction(d,b){
@@ -587,7 +593,7 @@ function draftsPage(){
  (records.map(d=>{
    const c=d.c;
    return '<div class="card draft-item"><button class="row wide" data-resume="'+esc(d.id)+'">'+mark(layer(c.category))+
-    '<span class="fill"><strong>'+(d.base?'Правка · ':'')+esc(c.name?.trim()||'Без названия')+'</strong><small>'+esc(titleOf(c.category))+' · '+esc(fmtDate(d.updated))+'</small>'+
+    '<span class="fill"><strong>'+(d.base?'Правка · ':'')+esc(c.name?.trim()||'Без названия')+'</strong><small>'+(d.step&&d.step<3?'Слой не выбран':esc(titleOf(c.category)))+' · '+esc(fmtDate(d.updated))+'</small>'+
     '<small>'+esc(d.coords||'Без координат')+(c.photos?.length?' · Фото '+c.photos.length:'')+'</small>'+
     (c.notes?'<small>'+esc(c.notes.slice(0,100))+'</small>':'')+'</span><span class="arrow">›</span></button>'+
     '<button class="blue danger" data-discard="'+esc(d.id)+'">Удалить черновик</button></div>';
@@ -634,7 +640,7 @@ function home(){
  (R().write||count||mine.length?row('✎','Мои изменения','','changes',badge(count)):'')+
  row('▱','Слои','','layerPage','<small>'+mapLayers().length+' из '+activeLayers().length+'</small>')+
  (canManage()?row('♛','Администрирование','','admin',R().moderate?badge(state.requests.filter(r=>r.status==='pending').length):''):'')+
- '</div>'+(R().edit||canDismiss()?reminderList(taskRows()):'')+(R().add?'<button id="add-tab" class="road-plus" data-nav="add" aria-label="Добавить точку">＋</button>':'');
+ '</div>'+(R().edit||canDismiss()?reminderList(taskRows()):'')+analyticsConsent()+(R().add?'<button id="add-tab" class="road-plus" data-nav="add" aria-label="Добавить точку">＋</button>':'');
 }
 const changePages=['drafts','outbox','mine','published','rejected'];
 function tabBar(entries,selected){
@@ -1093,7 +1099,7 @@ function details(id) {
       (d !== null ? ' · ' + fmtDist(d) : '') +
       '</small></div>'+favoritesButton(id)+'<button class="blue more24" aria-label="Другие действия" data-more-point>•••</button></div>'+
       '<div id="more-point" class="card pad" hidden></div>'+
-      '<small>'+esc(formatCoordinates(c))+'</small><button class="blue" data-show-map="'+esc(id)+'">На карте</button>'+tripButtons(p,R(),state.user.uid,esc)+visitButton(p)+
+      '<small>'+esc(formatCoordinates(c))+'</small><button class="blue" data-show-map="'+esc(id)+'">На карте</button>'+tripButtons(p,R(),state.user.uid,esc)+visitButton(p,false)+
       (rows ? '<div class="card pad facts">' + rows + '</div>' : '') +
       (c.photos?.length?'<details class="card group24"><summary>Фотографии · '+c.photos.length+'</summary>'+photoGrid(c)+'</details>':'')+
       '<div class="section-title">Примечание</div><div class="card pad list-note">' +
@@ -1101,7 +1107,7 @@ function details(id) {
       '</div>'+
       (photos.length?'<div class="section-title">Фото из исходной карты</div><div class="card pad"><button class="ghost wide" data-action="showNotePhotos">Показать фото ('+photos.length+')</button><div id="note-photos"></div><small>Фото открываются из Google My Maps, доступ зависит от исходных разрешений.</small></div>':'')+
       clarification(p)+controls+(!notice&&!pending&&R().edit?'<button type="button" class="blue wide" data-photo-editor="'+esc(p.id)+'">'+(c.photos?.length?'Изменить фото':'＋ Добавить фото')+'</button>':'')+
-      '<div id="more-items" hidden><details><summary>Обновления и автор</summary><div class="card pad">' +
+      planPreview(c,esc)+ '<div id="more-items" hidden><details><summary>Обновления и автор</summary><div class="card pad">' +
       labelData('Добавил', p.imported ? p.source.meta?.originalAuthor || 'Импорт' : p.authorName) +
       labelData(
         'Создано',
@@ -1211,7 +1217,7 @@ function bindDraft(record,seed){
  const p=model.existing;
  const base=p?{id:p.id,version:p.version,lastEventId:p.lastEventId,content:p.content}:null;
  const local=model.local=draftSession(state.user.uid,record,()=>({
-   ...(base?{base}:{}),
+   ...(model.step?{step:model.step}:{}),...(base?{base}:{}),
    ...(record?.retryOf?{retryOf:record.retryOf}:{}),suggestions:selectedSuggestions(),c:collect(f,false),coords:f.elements.coords.value,confirmed:!!model.confirmed&&model.confirmed===f.elements.coords.value,
    comment:f.elements.comment?.value??record?.comment??''
  }), (text,error=false)=>{status.textContent=text;status.classList.toggle('danger',error)});
@@ -1328,8 +1334,84 @@ function form(category, existing = null, request = null, draft = null, record=nu
     $('#coord-tools').append(note);
   }
   $('#open-place').onclick=()=>{const box=$('#road-lookup');box.hidden=!box.hidden;if(!box.hidden)$('#road-query').focus()};
-  planEditor();attachGallery();locateInForm();suggestForm(record?.suggestions);setupCoordinates(record?record.confirmed:existing||request);
+  planEditor();attachGallery();locateInForm();suggestForm(record?.suggestions);setupCoordinates(record?record.confirmed:existing||request||draft?.mapConfirmed);
   if(canDraft)bindDraft(record,draft);
+  if(!existing&&!request&&(!record||record.step)&&$('#point-form').insertAdjacentHTML){
+    guidePoint(record,draft);
+    if(draft&&(draft.mapConfirmed||draft.name||Number.isFinite(draft.lat))){editDraft.local.change();editDraft.local.flush()}
+  }
+}
+function guidePoint(record,seed){
+ const model=editDraft,f=$('#point-form'),name=f.elements.name,select=f.elements.category;
+ const title=$('#dialog-content .modal-top h2'),back=$('#dialog-content .modal-top .blue');
+ name.closest('.field').classList.add('guide-name');
+ select.closest('.field').classList.add('guide-category');
+ name.enterKeyHint='next';
+ title.setAttribute('aria-live','polite');
+ f.insertAdjacentHTML('afterbegin','<div id="guide-info"></div><div class="card" id="guide-layers"></div>');
+ name.closest('.field').insertAdjacentHTML('afterend','<button class="primary wide" type="button" id="guide-next">Далее →</button>');
+ const layers=$('#guide-layers'),next=$('#guide-next'),info=$('#guide-info');
+ const shown=activeLayers();
+ layers.innerHTML=shown.map((l,i)=>'<button type="button" class="row wide" data-index="'+i+'">'+mark(l)+'<span class="fill">'+esc(l.title||l.name)+'</span><span>›</span></button>').join('');
+ const unlock=$('#coord-edit').onclick;
+ function go(step,save=true){
+  if(step>1&&!model.confirmed)step=1;
+  if(step>2&&!select.value)step=2;
+  if(step===4&&!name.value.trim())step=3;
+  model.step=step;f.dataset.step=step;
+  title.textContent='Шаг '+step+' из 4';
+  info.innerHTML='<strong>'+['Подтвердите место на карте','Выберите слой','Введите название','Карточка предприятия'][step-1]+'</strong>'+
+   (step===4?'<button type="button" id="guide-change"><b>'+esc(name.value)+'</b><small>'+esc(titleOf(select.value))+' · '+esc(f.elements.coords.value)+'</small><span>Изменить</span></button><small>Заполните то, что знаете. Остальное можно уточнить позже.</small>':'');
+  if(step===4)$('#guide-change').onclick=()=>go(3);
+  if(step===1&&model.confirmed)unlock();
+  if(step!==1)clearPreview();
+  $('#dialog').scrollTop=0;$('#dialog-content .modal-body').scrollTop=0;
+  if(step===3){name.focus();name.select()}
+  else if(step===1&&!f.elements.coords.value)f.elements.coords.focus();
+  else if(step===4){name.blur();const first=$('#layer-fields').firstElementChild;(first||f.elements.notes.closest('.field')).classList.add('guide-first')}
+  if(save){model.local.change();model.local.flush()}
+ }
+ back.onclick=e=>{
+  if(model.step===1)return;
+  e.stopPropagation();
+  if(model.processing||model.sending)return notify('Подождите завершения операции');
+  go(model.step-1);
+ };
+ layers.onclick=e=>{
+  const b=e.target.closest('button[data-index]');if(!b)return;
+  const layer=shown[+b.dataset.index];if(!layer)return;
+  if(select.value!==layer.name){select.value=layer.name;select.dispatchEvent(new Event('change',{bubbles:true}))}
+  go(3);
+ };
+ next.onclick=()=>{
+  name.value=name.value.trim();
+  if(!name.value){name.focus();notify('Укажите название точки');return}
+  go(4);
+ };
+ f.addEventListener('keydown',e=>{
+  if(e.key!=='Enter'||e.isComposing)return;
+  if(e.target===name&&model.step===3){e.preventDefault();next.click()}
+  if(e.target===f.elements.coords&&model.step===1){e.preventDefault();f.elements.coords.blur();$('#coord-confirm').scrollIntoView({block:'nearest'})}
+ });
+ f.addEventListener('change',e=>{
+  if(model.step!==4||!e.target.closest('#layer-fields'))return;
+  const control=e.target;
+  if(control.name==='parkingFeeMode'&&control.value==='Платно'){
+   queueMicrotask(()=>f.elements.parkingAmount?.focus());return;
+  }
+  if(control.name==='always'&&!control.checked)return;
+  if(control.name==='opens'&&!f.elements.closes.value){f.elements.closes.focus();return}
+  const group=control.closest('.hours-editor')||control.closest('.field');
+  if(!group)return;
+  const next=group.nextElementSibling;
+  const target=next?.id==='price-fields'?next.nextElementSibling:next;
+  const cue=target||f.elements.notes.closest('.field');
+  f.querySelectorAll('.guide-first').forEach(el=>el.classList.remove('guide-first'));
+  cue.classList.add('guide-first');
+  cue.scrollIntoView({block:'nearest'});
+ });
+ model.advance=()=>go(2);
+ go(record?.step||(seed?.mapConfirmed?2:1),false);
 }
 function setupCoordinates(saved){
   const draft=editDraft,field=$('#point-form').elements.coords;
@@ -1358,10 +1440,10 @@ function setupCoordinates(saved){
     try{field.value=formatCoordinates(parseCoordinates(field.value))}
     catch(e){field.focus();notify(e.message);return}
     if(!draft.original)draft.original=field.value;
-    show(true);
+    show(true);draft.advance?.();
   };
   $('#coord-edit').onclick=()=>show(false);
-  reset.onclick=()=>{field.value=draft.original;show(true)};
+  reset.onclick=()=>{field.value=draft.original;show(true);draft.advance?.()};
   show(!!saved&&!!initial);
 }
 function collect(form, validate = true) {
@@ -1715,7 +1797,7 @@ function admin(){
  (r.owner?rowAction('≋','Возможные дубли','Сравнение и объединение','dupes'):'')+
  (canDismiss()?row('?','Нужно уточнить','По видимым слоям','tasks',badge(taskRows().length)) :''),pending>0)+
  group('Участники',(r.users?row('♙','Пользователи','Роли и права','users',badge(state.invites.length)):'')+
- (r.stats?row('▥','Статистика и рейтинг','','stats'):''))+
+ (r.stats?row('▥','Аналитика','Активность и рейтинг','stats'):''))+
  group('Управление картой',(r.owner?rowAction('▦','Конструктор карты','Слои и вопросы','layers'):'')+
  (r.remove?row('×','Групповые операции',r.publish&&r.edit?'Перенос и удаление':'Удаление','bulk'):''))+
  group('Данные и безопасность',(r.stats?rowAction('↻','Журнал точек','Поиск по участнику и названию','audit'):'')+
@@ -1817,12 +1899,67 @@ function inviteForm(inv = null) {
       '</form>',
   );
 }
+let period=7,reportData=null,reportBusy=false,reportError='',reportGeneration=0,searchTimer;
+const metrics=tracker(data=>backend.recordVisit(data));
+function syncConsent(){
+ clearTimeout(searchTimer);
+ metrics.account(R().active&&!state.member?.publicMap?state.user?.uid:null);
+}
+const disclosure='Владелец увидит ID аккаунта, время входа, примерное активное время и счётчики действий. Без GPS, названий точек и текста поиска. Участие добровольное. Отключить на этом устройстве можно в профиле в разделе «Хранение данных».';
+function analyticsConsent(){
+ if(state.member?.publicMap||choice(state.user.uid))return '';
+ return '<section class="card pad"><strong>Помочь улучшить RoadMaps?</strong><p class="tiny">'+disclosure+'</p><div class="tabs24"><button data-opt-in="no">Отказаться</button><button data-opt-in="yes">Разрешить</button></div></section>';
+}
+function chooseMetrics(on){
+ try{setChoice(state.user.uid,on);syncConsent();render();notify(on?'Статистика включена':'Статистика отключена')}
+ catch{render();notify('Не удалось сохранить выбор на устройстве')}
+}
+function bindMetrics(){
+ document.addEventListener('visibilitychange',()=>metrics.visibility(!document.hidden));
+ window.addEventListener('pagehide',()=>metrics.visibility(false));
+ window.addEventListener('pageshow',()=>metrics.visibility(!document.hidden));
+ window.addEventListener('storage',syncConsent);
+ setInterval(()=>metrics.pulse(),120000);
+ for(const type of ['pointerdown','keydown'])document.addEventListener(type,()=>metrics.interact(),{passive:true});
+ document.addEventListener('input',e=>{
+  if(e.target.id!=='explore-search')return;
+  clearTimeout(searchTimer);
+  if(e.target.value.trim())searchTimer=setTimeout(()=>metrics.interact('search'),900);
+ });
+ document.addEventListener('click',e=>{
+  const b=e.target.closest('button,a');if(!b)return;
+  const d=b.dataset;
+  const k=d.drive||b.matches('.trip a,.drive-pin')?'route':d.cloneCoord||d.action==='copyDescription'?'copy':d.sendCoord||d.action==='share'?'share':b.matches('.base-switch button:last-child')?'sat':d.nav==='add'||b.matches('.exp-add')?'add':d.edit||d.photoEditor?'edit':null;
+  if(k)metrics.interact(k);
+ },true);
+}
+function report(){
+ if(!R().owner)return '';
+ if(reportBusy)return '<p class="note">Загружаем посещения…</p>';
+ if(reportData)return visitsReport(reportData,period);
+ return '<section class="card pad"><strong>Посещения</strong><p class="tiny">'+esc(reportError||'Только с согласия участников. До 1 000 последних сеансов за 30 дней.')+'</p><button class="blue wide" data-load-visits>Загрузить посещения</button></section>';
+}
+async function loadVisits(){
+ if(!R().owner||reportBusy)return;
+ const generation=++reportGeneration;
+ reportBusy=true;reportError='';render();
+ try{const data=await backend.readVisits();if(generation===reportGeneration&&R().owner)reportData=data}
+ catch(e){if(generation===reportGeneration){reportData=null;reportError=explain(e)}}
+ finally{if(generation===reportGeneration){reportBusy=false;if(page==='stats')render()}}
+}
+function businessStats(){
+ return '<h1>Аналитика</h1>'+periodBar(period)+report()+
+ (state.ready?.requests===false||state.ready?.history===false?'<p class="note">Загрузка данных не завершена. Итоги могут быть неполными.</p>':'')+
+ workReport(state,period)+
+ '<details class="card group24"><summary>Статистика и рейтинг за всё время</summary><div class="pad">'+stats()+'</div></details>';
+}
+
 function stats() {
   const s = statistics(state.requests, state.points, state.history);
   for(const x of s.people)x.score=activity(state.history,x.email);
   s.people.sort((a,b)=>b.score-a.score);
   return (
-    '<h1>Статистика</h1><p class="subtitle">Счётчики на основе опубликованных точек, заявок и решений</p><div class="card home-counter"><div><strong>' +
+    '<p class="subtitle">Счётчики на основе опубликованных точек, заявок и решений</p><div class="card home-counter"><div><strong>' +
     s.imported +
     '</strong><small>Исторических импортированных точек</small></div><span class="counter-icon">⇅</span></div><div class="section-title">Участники по баллам</div>' +
     (s.people.length
@@ -2052,7 +2189,7 @@ function settings(){
  group('Карта и навигация',rowAction('▱','Мои слои',layerCount(),'personalLayers')+navChoices(uid,r.copy)+toggle('rm-view',rememberView(uid),'Запоминать положение карты','Центр и масштаб на этом устройстве')+
  '<div class="section-title">Тема приложения</div><div class="tabs24">'+[['system','Система'],['light','Светлая'],['dark','Тёмная']].map(([k,t])=>'<button data-theme-value="'+k+'" aria-pressed="'+(theme===k)+'">'+t+'</button>').join('')+'</div>',true)+
  group('Уведомления',toggle('rm-hints',noticesEnabled(),'Я на месте','Напоминание после остановки. GPS используется только на открытой карте с вашего разрешения.')+reminderSettings())+
- group('Хранение данных',(state.lastSync?'<p>Карта обновлена · '+esc(fmtDate(state.lastSync))+'</p>':'')+
+ group('Хранение данных',(state.member.publicMap?'':toggle('rm-analytics',choice(uid)==='yes','Статистика посещений',disclosure))+(state.lastSync?'<p>Карта обновлена · '+esc(fmtDate(state.lastSync))+'</p>':'')+
  (r.write?portable():'')+(r.transfer?row('⇅','Резервные копии и обмен','Импорт и экспорт','transfer')+reminder():'')+
  '<small>Личные данные хранятся в этом браузере. Перед очисткой сохраните копию.</small>')+
  '<details class="pad"><summary>Установка и источники</summary><p class="tiny">Для установки выберите «На экран Домой» или «Установить приложение» в меню браузера. Для входа нужен интернет.</p><p class="tiny">Названия городов · <a href="https://www.geonames.org/">GeoNames</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Для проверки границ в Geoapify передаётся название города. Данные © OpenStreetMap.</p></details>';
@@ -2235,6 +2372,9 @@ document.addEventListener('click', (e) => {
       for(const k of Object.keys(adminPermissions))f.elements[k].checked=k==='publish';
       notify('Проверьте права и нажмите «Сохранить доступ»');return;
     }
+    if(d.optIn)return chooseMetrics(d.optIn==='yes');
+    if('loadVisits' in d&&page==='stats')return loadVisits();
+    if(d.days&&R().stats&&page==='stats'&&[1,7,30].includes(+d.days)){period=+d.days;render();return}
     if(d.personal)return personalTransfer(d.personal);
     if(d.action==='autoFiles')return void autoFiles().catch(fail);
     if(d.action==='audit')return audit();
@@ -2552,6 +2692,7 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   const t = e.target;
+  if(t.id==='rm-analytics')return chooseMetrics(t.checked);
   if(t.id==='rm-view'){
    try{setMemory(state.user.uid,t.checked);notify('Настройка сохранена')}catch{t.checked=!t.checked;notify('Нет доступа к памяти устройства')}
    return;
@@ -2619,6 +2760,7 @@ document.addEventListener('submit', (e) => {
       fail(x);
     }
   } else if (f.id === 'point-form' && editDraft) {
+    if(editDraft.step&&editDraft.step!==4)return;
     if(!editDraft.confirmed||editDraft.confirmed!==f.elements.coords.value){
       const confirm=$('#coord-confirm');
       confirm.scrollIntoView({block:'center'});confirm.focus();
@@ -3161,8 +3303,8 @@ function addFromMap(initial=''){
  const view=explorer;
  if(!view||!R().add)return;
  const provider=geoapifyBrowserKey?'Geoapify':'Photon';
- modal('Добавить точку',
-  draftsShortcut()+'<div id="map-add"><div class="split"><button type="button" class="primary" id="at-gps">◎ Моя позиция</button><button type="button" class="ghost" id="at-map">На карте</button></div>'+
+ modal('Шаг 1 из 4',
+  '<strong>Где находится точка?</strong>'+draftsShortcut()+'<div id="map-add"><div class="split"><button type="button" class="primary" id="at-gps">◎ Моя позиция</button><button type="button" class="ghost" id="at-map">На карте</button></div>'+
   '<form id="address-search"><label for="destination">Место или координаты</label><div class="inline"><input id="destination" type="search" enterkeyhint="search" maxlength="200" required placeholder="Город или ориентир" value="'+esc(initial)+'"><button class="primary">Найти</button></div></form>'+
   '<p class="tiny">При нажатии «Найти» запрос передаётся в '+provider+'. Данные © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>.</p>'+
   '<div role="status" id="add-status"></div><div id="destinations"></div><button class="blue wide" id="empty-new">Заполнить вручную</button></div>');
@@ -3212,13 +3354,10 @@ function addFromMap(initial=''){
 }
 function beginDraft(draft){
  if(!R().add||!explorer||page!=='explore')return;
- const category=explorer.layer();
- if(category&&activeLayers().some(l=>l.name===category))return form(category,null,null,draft);
- modal('Выберите слой','<div class="card" id="pick-layer">'+activeLayers().map((l,i)=>'<button class="row" data-idx="'+i+'"><span class="layer-icon" style="background:'+l.color+'">'+glyph(l)+'</span><span class="fill">'+esc(l.title||l.name)+'</span></button>').join('')+'</div>');
- $('#pick-layer').onclick=e=>{
-   const b=e.target.closest('button[data-idx]');
-   if(b&&R().add)form(activeLayers()[Number(b.dataset.idx)].name,null,null,draft);
- };
+ const selected=explorer.layer();
+ const layer=activeLayers().find(l=>l.name===selected)||activeLayers()[0];
+ if(!layer)return notify('Нет доступных слоёв');
+ form(layer.name,null,null,draft);
 }
 
 let explorer=null;

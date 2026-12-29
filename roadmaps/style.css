@@ -1711,3 +1711,37 @@ dialog.scheme-map[open]{inset:0;display:grid;grid-template-rows:auto minmax(0,1f
 #workspace .mini24 .near-card-head strong{display:block;white-space:normal;overflow-wrap:anywhere}
 #more-point[hidden],#more-items[hidden]{display:none}
 #places-term{margin-bottom:10px}
+.report25{margin:10px 0;overflow-wrap:anywhere}
+.report25>strong{display:block;font-size:16px;margin-bottom:12px}
+.facts25{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:7px;margin:10px 0}
+.facts25>div{background:var(--surface2);padding:11px;border-radius:14px;min-width:0}
+.facts25 b{display:block;font-size:21px;color:var(--blue);font-variant-numeric:tabular-nums}
+.report25 small,.report25 .tiny{display:block;font-size:13px;color:var(--muted);line-height:1.45}
+.report25 summary{cursor:pointer;padding:12px 0;font-weight:600}
+.bars25{height:94px;display:flex;align-items:end;gap:3px;background:linear-gradient(transparent 49%,var(--line) 50%,transparent 51%);border-bottom:1px solid var(--line)}
+.bars25 i{flex:1;background:var(--blue);border-radius:4px 4px 0 0}
+.axis25,.row25{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-variant-numeric:tabular-nums}
+.axis25{font-size:12px;color:var(--muted);padding:6px 0}
+.row25{padding:9px 0;font-size:14px;border-bottom:1px solid var(--line)}
+.row25 b{text-align:right}
+.report25 .row25+small{margin-top:10px}
+.plan25{margin:12px 0;overflow:hidden}
+.plan25 button{display:block;width:100%;padding:0;background:transparent;color:var(--text);border:0}
+.plan25 strong{display:flex;align-items:center;justify-content:space-between;padding:12px;font-size:15px;flex-wrap:wrap;gap:6px}
+.plan25 strong span{font-size:13px;color:var(--blue)}
+.plan25 svg{display:block;width:100%;height:auto;max-height:335px}
+.plan25 a{display:block;text-align:right;font-size:11px;color:var(--blue);padding:4px 10px}
+#point-form[data-step]>.guide-category,
+#point-form[data-step]:not([data-step="3"])>:is(.guide-name,#guide-next),
+#point-form[data-step]:not([data-step="2"])>#guide-layers,
+#point-form[data-step]:not([data-step="1"])>#coord-panel,
+#point-form[data-step]:not([data-step="4"])>:not(.draft-bar,#guide-info,#guide-layers,.guide-name,#guide-next,#coord-panel){display:none!important}
+#guide-info{display:grid;gap:8px;margin:6px 0 12px;overflow-wrap:anywhere}
+#guide-change{display:grid;text-align:left;background:var(--soft,#e7f2ff);color:#0759a9;border:0;border-radius:15px;grid-template-columns:1fr auto;gap:4px;padding:12px;width:100%;white-space:normal}
+#guide-change small{grid-column:1;color:inherit}
+#guide-change span{grid-row:1/3;grid-column:2;align-self:center;font-size:13px}
+#guide-next{margin:8px 0}
+#guide-layers .row{white-space:normal;overflow-wrap:anywhere}
+#point-form[data-step="4"] .guide-first{animation:guideFocus 2s ease-out;border-radius:12px}
+@keyframes guideFocus{from{box-shadow:0 0 0 2px var(--blue)}to{box-shadow:0 0 0 2px transparent}}
+@media(prefers-reduced-motion:reduce){#point-form[data-step="4"] .guide-first{animation:none}}
