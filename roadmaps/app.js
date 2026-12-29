@@ -161,7 +161,7 @@ async function start() {
       renderLogin('Нет подключения к базе.');
       return;
     }
-    backend = await import('./firebase-backend.js?v=18');
+    backend = await import('./firebase-backend.js?v=21');
     await backend.connect((s) => {
       const old = state,
         oldRole = JSON.stringify(old.member),
@@ -239,6 +239,7 @@ $('#dialog').addEventListener('cancel', (e) => {
   close();
 });
 function nav(p) {
+  if(p==='trash'&&!R().owner)return;
   if(p==='tasks')taskGPS=null;
   if (p === 'add') {
     if (!R().add) return;
@@ -289,7 +290,7 @@ function render() {
   connection();
   if(page==='explore'&&explorer){explorer.refresh();return}
   const focus = document.activeElement,
-    restore = ['search', 'near-search', 'home-search', 'queue-search'].includes(focus.id)
+    restore = ['search', 'near-search', 'home-search', 'queue-search','trash-search'].includes(focus.id)
       ? { id: focus.id, v: focus.value, start: focus.selectionStart }
       : null;
   if (restore)
@@ -305,7 +306,7 @@ function render() {
   if (
     (page === 'stats' && !R().stats) ||
     (page === 'transfer' && !R().transfer) ||
-    (page === 'bulk' && !R().remove)
+    (page === 'trash' && !R().owner) || (page === 'bulk' && !R().remove)
   )
     page = 'home';
   const back=$('#back');
@@ -333,6 +334,7 @@ function render() {
     renderResults('points');
     if (listMode === 'map') catalogMap();
   } else if (page === 'settings') out.innerHTML = settings();
+  else if(page==='trash')out.innerHTML=trashPage();
   else if (page === 'admin') out.innerHTML = admin();
   else if (page === 'moderation') out.innerHTML = moderation();
   else if (page === 'mine') out.innerHTML = moderation(true);
@@ -425,7 +427,8 @@ function connection(){
 window.addEventListener('offline',connection);
 window.addEventListener('online',()=>{connection();if(page==='explore')explorer?.reloadTiles()});
 function clarificationContent(p){
- return p.imported===false&&Date.parse(p.createdAt)>=Date.parse('2026-12-28T00:00:00+01:00')?{...p.content,roadNew:true}:p.content;
+ const restored=p.source?.meta?.restoredNative===true;
+ return (p.imported===false||restored)&&Date.parse(restored?p.source.meta.originalCreatedAt:p.createdAt)>=Date.parse('2026-12-28T00:00:00+01:00')?{...p.content,roadNew:true}:p.content;
 }
 function clarification(p){
  const missing=gaps(clarificationContent(p));
@@ -1393,7 +1396,66 @@ function requestDetail(id) {
         : ''),
   );
 }
+function deletedRows(){
+ if(!R().owner)return [];
+ const active=new Set(state.points.map(p=>p.id)),latest=new Map();
+ for(const h of state.history){
+   if(h.kind!=='delete'||!h.before||!h.public||active.has(h.pointId))continue;
+   const prev=latest.get(h.pointId);
+   if(!prev||prev.createdAt<h.createdAt)latest.set(h.pointId,h);
+ }
+ return [...latest.values()].sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+}
+function trashPage(){
+ if(!R().owner)return '';
+ const rows=deletedRows();
+ return '<h1>Корзина · '+rows.length+'</h1><p class="subtitle">Выберите точку, чтобы проверить данные перед возвратом на карту.</p>'+
+ (rows.length?'<input type="search" id="trash-search" aria-label="Поиск в корзине" placeholder="Название, слой или координаты"><div class="card" id="deleted-list">'+
+ rows.map(h=>'<button class="row wide" data-recover="'+esc(h.id)+'">'+mark(layer(h.before.category))+
+ '<span class="fill"><strong>'+esc(h.before.name)+'</strong><small>'+esc(titleOf(h.before.category))+' · '+esc(formatCoordinates(h.before))+'</small><small>'+esc(fmtDate(h.createdAt))+' · '+esc(h.actorName)+'</small></span><span class="arrow">›</span></button>').join('')+'</div><p id="trash-empty" hidden>Совпадений нет</p>':
+ '<div class="card empty">'+(state.ready?.history===false?'История ещё не загружена':'Корзина пуста')+'</div>');
+}
+function priorVersion(h){
+ if(!h.public||!['edit','approve','create','import'].includes(h.kind))return null;
+ return h.before||h.after;
+}
+function versionButton(h,p){
+ if(!p||!R().edit||!R().publish)return '';
+ const c=priorVersion(h);
+ if(!c||contentEquals(p,c))return '';
+ return '<button class="ghost wide" data-recover="'+esc(h.id)+'">'+(h.before?'Вернуть версию до этой правки':'Вернуть эту версию')+'</button>';
+}
+function recoverPreview(id){
+ const h=state.history.find(x=>x.id===id);
+ if(!h)return notify('Обновите историю');
+ const trash=h.kind==='delete',p=state.points.find(x=>x.id===h.pointId);
+ if(trash?!deletedRows().some(x=>x.id===id):!versionButton(h,p))return notify('Обновите список версий');
+ const c=trash?h.before:priorVersion(h);
+ const local=localEdit(h.pointId);
+ const queued=local.pending||local.draft||state.requests.some(r=>r.status==='pending'&&r.pointId===h.pointId);
+ const heading=trash?'Вернуть точку на карту?':'Вернуть версию?';
+ modal(heading,'<p class="tiny">'+(trash?'Удаление':h.before?'До изменения':'Версия')+' · '+esc(fmtDate(h.createdAt))+' · '+esc(h.actorName)+'</p>'+
+ (trash?'<div class="card pad"><p class="list-note">'+esc(description(c,{coordinates:true}))+'</p>'+photoGrid(c)+'</div>':compareCards({before:p.content,after:c}))+
+ '<p>'+(trash?'Точка вернётся под прежним идентификатором. История сохранится.':'Эту версию увидят все. Текущие данные останутся в истории.')+'</p>'+
+ (queued?'<p class="note">Есть черновик или ожидающая правка. После возврата проверьте её заново.</p>':'')+
+ '<div class="point-manage"><button class="ghost" id="cancel-recover">Отмена</button><button class="primary" id="confirm-recover">Восстановить</button></div><p role="status" id="recover-status"></p>');
+ const cancel=$('#cancel-recover'),ok=$('#confirm-recover'),status=$('#recover-status');
+ cancel.onclick=()=>trash?close():historyPoint(h.pointId);
+ cancel.focus();
+ ok.onclick=()=>run(async()=>{
+   cancel.disabled=true;
+   try{
+     await backend.recoverPoint(h,trash?null:p);
+     if(ok.isConnected)close();
+     notify(trash?'Точка восстановлена':'Версия восстановлена');
+   }catch(e){
+     status.textContent=explain(e)+' История сохранена. Проверьте состояние точки перед повтором.';
+     if(!ok.isConnected)notify(status.textContent);
+   }finally{cancel.disabled=false}
+ },ok);
+}
 function historyPoint(id) {
+  const point=state.points.find(x=>x.id===id);
   const hs = state.history
     .filter((h) => h.pointId === id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -1419,7 +1481,8 @@ function historyPoint(id) {
               ' · ' +
               fmtDate(h.createdAt) +
               '</p>' +
-              (h.reason ? '<p class="list-note">' + esc(h.reason) + '</p>' : '') +
+              (h.reason && !(h.kind==='delete'&&h.reason.startsWith('RM21 ')) ? '<p class="list-note">' + esc(h.reason.replace(/^(Восстановлено из корзины|Возврат к версии из истории) · [A-Za-z0-9_-]+$/,'$1')) + '</p>' : '') +
+              versionButton(h,point) +
               (h.after
                 ? diffContent(h.before, h.after)
                     .map(
@@ -1450,6 +1513,7 @@ function admin() {
     (R().stats ? row('▥', 'Статистика', 'Активность', 'stats') : '') +
     (R().owner ? rowAction('▦', 'Конструктор карты', 'Слои, вопросы и блоки', 'layers') : '') +
     (R().transfer ? row('⇅', 'Импорт и экспорт', 'KML и JSON', 'transfer') : '') +
+    (R().owner?row('↶','Корзина','Восстановить удалённую точку','trash','<span class="badge">'+deletedRows().length+'</span>'):'')+
     (R().remove ? row('×', 'Удаление точек', 'Выбрать несколько точек', 'bulk') : '<p class="tiny pad">Для удаления точек попросите владельца включить право «Удалять точки».</p>') +
     '</div>'+monitor(state)
   );
@@ -1830,7 +1894,7 @@ function settings() {
 }
 function bulk() {
   return (
-    '<h1>Удаление точек</h1><p class="note danger">Отменить удаление нельзя. Сначала сделайте резервную копию.</p><button class="ghost wide" data-action="bulkAll">' +
+    '<h1>Удаление точек</h1><p class="note danger">Владелец сможет вернуть удалённые точки из корзины. Сначала сделайте резервную копию.</p><button class="ghost wide" data-action="bulkAll">' +
     (bulkSelected.size === state.points.length ? 'Снять все отметки' : 'Выбрать все') +
     '</button><button class="danger-btn wide" style="margin:8px 0" data-action="bulkDelete" ' +
     (bulkSelected.size ? '' : 'disabled') +
@@ -1941,7 +2005,7 @@ function confirmPointRemoval(id){
   const pending=state.requests.some(r=>r.status==='pending'&&r.pointId===id);
   modal('Удалить точку?', '<div class="card pad removal-info"><strong>'+esc(c.name)+'</strong><span>'+
     esc(titleOf(c.category))+'</span><span>'+esc(formatCoordinates(c))+'</span></div>'+
-    '<p>Точка исчезнет с карты у всех пользователей. Отменить удаление нельзя.</p>'+
+    '<p>Точка исчезнет с карты у всех пользователей. Владелец сможет вернуть удалённые точки из корзины.</p>'+
     (pending?'<p class="note danger">Есть правка на проверке. После удаления её нельзя будет одобрить.</p>':'')+
     '<div class="point-manage"><button type="button" id="keep-point" class="ghost">Отмена</button>'+
     '<button type="button" id="remove-point" class="danger-btn">Удалить</button></div>');
@@ -1955,7 +2019,7 @@ function confirmPointRemoval(id){
       await backend.removePoints([id],p);
       bulkSelected.delete(id);
       if(remove.isConnected)close();
-      notify('Точка «'+c.name+'» удалена');
+      notify('Точка «'+c.name+'» в корзине');
     }finally{cancel.disabled=false}
   },remove);
 }
@@ -1963,7 +2027,7 @@ function deleteConfirm(ids) {
   if (!R().remove) return;
   modal(
     'Подтвердите удаление',
-    '<p class="danger">Будут удалены ' +
+    '<p class="danger">В корзину попадут ' +
       ids.length +
       ' точек. Скачайте резервную копию заранее.</p><form id="delete-form"><input type="hidden" name="ids" value="' +
       esc(JSON.stringify(ids)) +
@@ -1972,7 +2036,7 @@ function deleteConfirm(ids) {
         'Напечатайте УДАЛИТЬ',
         '<input name="confirm" required autocomplete="off" placeholder="УДАЛИТЬ">',
       ) +
-      '<button class="danger-btn wide" type="submit">Удалить окончательно</button></form>',
+      '<button class="danger-btn wide" type="submit">В корзину</button></form>',
   );
 }
 async function run(fn, button) {
@@ -1999,6 +2063,7 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.disabled) return;
   const d = b.dataset;
+  if(d.recover)return recoverPreview(d.recover);
   if(d.retryPoint||d.dropPoint)return queueAction(d);
   if(d.resume||d.discard)return draftAction(d);
   if(d.action==='personalLayers'&&R().active)return personalLayers();
@@ -2309,6 +2374,13 @@ document.addEventListener('change', (e) => {
   } else if (t.name === 'role' && t.closest('#invite-form')) resetGrants(t.value);
 });
 document.addEventListener('input', (e) => {
+  if(e.target.id==='trash-search'){
+    const q=fold(e.target.value);let n=0;
+    for(const row of document.querySelectorAll('#deleted-list button')){
+      row.hidden=!fold(row.textContent).includes(q);if(!row.hidden)n++;
+    }
+    $('#trash-empty').hidden=!!n;return;
+  }
   if(e.target.closest('#point-form')&&(e.target.name==='notes'||e.target.closest('#layer-fields')))suggestForm();
   if(e.target.name==='coords'&&editDraft&&!editDraft.confirmed){editDraft.coordRev++;editDraft.updateReset();editDraft.local?.change();preview();}
   if(['home-search','search','near-search'].includes(e.target.id))searchChanged(e.target.value);
@@ -2391,7 +2463,7 @@ document.addEventListener('submit', (e) => {
       await backend.removePoints(ids);
       bulkSelected.clear();
       close();
-      notify('Точки удалены');
+      notify('Точки перемещены в корзину');
     }, b);
   }
 });

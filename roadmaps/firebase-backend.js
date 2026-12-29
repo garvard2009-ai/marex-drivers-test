@@ -644,7 +644,12 @@ export async function removePoints(ids,expected=null) {
       if(expected&&(pointId!==expected.id||p.version!==expected.version||p.lastEventId!==expected.lastEventId))
         throw Error('Точка изменилась. Откройте её заново и проверьте данные.');
       const e=id();
-      tx.set(ref('history', e), history('delete', pointId, { before: p.content }));
+      tx.set(ref('history', e), history('delete', pointId, { before: p.content, reason:'RM21 '+JSON.stringify({
+        originalAuthor:String(p.source?.meta?.originalAuthor||p.authorName||'').slice(0,160),
+        originalCreatedAt:String(p.source?.meta?.originalCreatedAt||iso(p.createdAt)||'').slice(0,48),
+        originalVersion:p.version,
+        imported:p.imported!==false&&!p.source?.meta?.restoredNative
+      }) }));
       tx.set(ref('deletions', pointId), {
         eventId: e,
         version: p.version,
@@ -752,4 +757,51 @@ export async function saveLayers(entries, expected) {
       throw Error('Список слоёв изменился. Откройте настройки заново.');
     tx.set(d, { entries, revision: expected + 1, keys: entries.map((x) => x.key) });
   });
+}
+
+// Recovery uses immutable public snapshots. Never replace a live point from trash.
+export async function recoverPoint(event,expected=null){
+ const trash=!expected,uid=current?.uid;
+ const check=()=>{
+   requireRight(trash?'owner':'publish');
+   requireRight(trash?'transfer':'edit');
+   if(current.uid!==uid)throw Error('Аккаунт изменился');
+ };
+ check();
+ const pid=event.pointId;
+ if(!validId(pid)||!validId(event.id)||(!trash&&expected.id!==pid))throw Error('Проверьте выбранную точку');
+ const pr=ref('points',pid),eid=id();
+ await runTransaction(db,async tx=>{
+   check();
+   const snap=await tx.get(pr),source=(await tx.get(ref('history',event.id))).data();
+   if(!source||source.pointId!==pid||!source.public||source.kind!==event.kind||
+     !(trash?source.kind==='delete':['edit','approve','create','import'].includes(source.kind)))
+     throw Error('Запись истории недоступна');
+   const side=trash||source.before?'before':'after';
+   if(!source[side]||!event[side]||!contentEquals(source[side],event[side]))throw Error('Обновите историю');
+   const c=normalizeContent(source[side]);
+   if(!LAYERS.some(l=>l.name===c.category&&!l.archived))throw Error('Сначала верните слой из архива');
+   const before=snap.exists()?snap.data():null;
+   if(trash){
+     if(before)throw Error('Точка уже на карте');
+     const deleted=(await tx.get(ref('deletions',pid))).data();
+     if(!deleted||deleted.eventId!==event.id)throw Error('Это удаление устарело. Откройте корзину заново.');
+   }else{
+     verifyBase(expected,before);
+     if(contentEquals(before,c))throw Error('Эта версия уже на карте');
+   }
+   check();
+   const reason=(trash?'Восстановлено из корзины':'Возврат к версии из истории')+' · '+event.id;
+   const h=history(trash?'import':'edit',pid,{before:before?.content??null,after:c,reason});
+   tx.set(ref('history',eid),h);
+   const meta={originalDocId:pid};
+   if(trash&&source.reason?.startsWith('RM21 ')){
+     const prior=JSON.parse(source.reason.slice(5));
+     if(prior.originalAuthor)meta.originalAuthor=prior.originalAuthor;
+     if(Number.isFinite(Date.parse(prior.originalCreatedAt)))meta.originalCreatedAt=prior.originalCreatedAt;
+     if(Number.isInteger(prior.originalVersion))meta.originalVersion=prior.originalVersion;
+     if(prior.imported===false)meta.restoredNative=true;
+   }
+   tx.set(pr,freshPoint(before,c,eid,trash?{imported:true,source:normalizeSource({meta})}:{}));
+ });
 }
