@@ -1,3 +1,4 @@
+import {unpack,schemeSummary} from './scheme.js?v=22';
 import {normalizeAnswers,questions,display,answer} from './fields.js?v=13';
 export const LAYERS = [
   ['Парковки', '🅿', '#2563eb'],
@@ -158,6 +159,7 @@ export function normalizeContent(input, { imported = false } = {}) {
   const notes = String(input.notes ?? '');
   if (notes.length > 200000) throw Error('Примечание слишком длинное для базы (до 200 000 символов)');
   if(input.photos!=null&&(!Array.isArray(input.photos)||input.photos.length>3||input.photos.some(x=>!validImage(x))))throw Error('Недопустимый формат фото');
+  if(input.scheme!=null)unpack(input.scheme);
   const facilityStatus = defaultFacilities();
   for (const k of categoryFields(category)) {
     const x = input.facilityStatus?.[k];
@@ -181,6 +183,7 @@ export function normalizeContent(input, { imported = false } = {}) {
     time = (x) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(x ?? '')) ? String(x) : '');
   return {
     ...(typeof input.checkedAt==='string'&&Number.isFinite(Date.parse(input.checkedAt))?{checkedAt:new Date(input.checkedAt).toISOString()}:{}),
+    ...(input.scheme?{scheme:input.scheme}:{}),
     ...(input.photos?.length?{photos:[...input.photos]}:{}),
     ...(input.roadNew===true?{roadNew:true}:{}),
     ...(input.answers&&Object.keys(input.answers).length?{answers:normalizeAnswers(input.answers)}:{}),
@@ -452,6 +455,7 @@ export function diffContent(a, b) {
     const before=display(f,answer(a||{},f)),after=display(f,answer(b||{},f));
     if(before!==after)out.push({label:f.title,before,after});
   }
+  if(a?.scheme!==b?.scheme)out.push({label:'Схема территории',before:schemeSummary(a?.scheme),after:schemeSummary(b?.scheme)+(a?.scheme&&b?.scheme?' · изменена':'')});
   if(a?.checkedAt!==b?.checkedAt)out.push({label:'Подтверждение места',before:a?.checkedAt,after:b?.checkedAt});
   if(JSON.stringify(a?.photos||[])!==JSON.stringify(b?.photos||[]))out.push({label:'Фотографии',before:String(a?.photos?.length||0),after:String(b?.photos?.length||0)});
   if(!!a?.taskMuted!==!!b?.taskMuted)out.push({label:'Уточнение',before:'Активно',after:'Закрыто'});

@@ -1,18 +1,20 @@
+import {schemeMap,schemeSummary} from './scheme.js?v=22';
+import {arrival} from './arrival.js?v=22';
 import {deliveryQueue} from './outbox.js?v=18';
-import {allDay,hoursLabel} from './core.js?v=17';
+import {allDay,hoursLabel} from './core.js?v=22';
 import {listDrafts,draftSession,removeDraft,enqueue,listQueue} from './drafts.js?v=17';
-import {builder} from './builder.js?v=17';
+import {builder} from './builder.js?v=22';
 import {extended,customForm,readFields,answer,display,questions,input,matches} from './fields.js?v=13';
 import {tripButtons,tripAction,navChoices,navigators} from './navigation.js?v=13';
 import {monitor,count,explain,geoLimit,usage} from './services.js?v=13';
-import {duplicates,localList,permit,gpsPosition,checkVisit} from './driver-tools.js?v=17';
-import {missingFields,gaps,activity,week,picture,publishContent} from './road.js?v=17';
+import {duplicates,localList,permit,gpsPosition,checkVisit} from './driver-tools.js?v=22';
+import {missingFields,gaps,activity,week,picture,publishContent} from './road.js?v=22';
 import {searchAddress,clearAddressSearch} from './address-search.js?v=13';
-import {exploreView} from './explore.js?v=15';
+import {exploreView} from './explore.js?v=22';
 import names from './gazetteer.js?v=roadcities4';
-import {lookup,pair,fold} from './finder.js?v=17';
+import {lookup,pair,fold} from './finder.js?v=22';
 import {belgianName,cityTest,cityPrefix,inKontich,localCity,cityOptions,cityShape} from './cities.js?v=13';
-import {recognize,showSuggestion,applySuggestions,mapsCSV,mapsKML} from './mymaps.js?v=17';
+import {recognize,showSuggestion,applySuggestions,mapsCSV,mapsKML} from './mymaps.js?v=22';
 import { firebaseConfig } from './firebase-config.js';
 import { geoapifyBrowserKey } from './geo-config.js?v=roadcities4';
 import {
@@ -46,7 +48,7 @@ import {
   prepareImport,
   contentEquals,
   validImage, splitAddressNote, composeAddressNote, addressText, clearNoteMarkup, notePhotoURLs,
-} from './core.js?v=17';
+} from './core.js?v=22';
 const parseCoordinates=s=>pair(s)||parseStrict(s);
 const $ = (s) => document.querySelector(s),
   esc = (s) =>
@@ -161,7 +163,7 @@ async function start() {
       renderLogin('Нет подключения к базе.');
       return;
     }
-    backend = await import('./firebase-backend.js?v=21');
+    backend = await import('./firebase-backend.js?v=22');
     await backend.connect((s) => {
       const old = state,
         oldRole = JSON.stringify(old.member),
@@ -217,6 +219,7 @@ function modal(title, body) {
   $('#dialog').scrollTop = 0;
 }
 function close(force=false) {
+  if(force)document.querySelector('dialog.scheme-map[open]')?.close();
   const local=editDraft?.local;
   if(local){
     if(!force&&editDraft.sending){notify('Дождитесь окончания отправки');return}
@@ -369,8 +372,32 @@ function favoritesButton(id){
  const on=personal('stars').includes(id);
  return '<button type="button" aria-pressed="'+on+'" data-star="'+esc(id)+'" class="star-action" aria-label="'+(on?'Убрать из избранного':'В избранное')+'">'+(on?'★':'☆')+'</button>';
 }
+function planLink(c){
+ if(!c.scheme)return '';
+ return '<button type="button" class="scheme-link" data-plan="'+esc(c.scheme)+'" data-plat="'+esc(c.lat)+'" data-plng="'+esc(c.lng)+'" data-company="'+esc(c.name)+'">▧　Схема территории　›</button>';
+}
+function planEditor(){
+ const f=$('#point-form'),model=editDraft,button=$('#scheme-edit');
+ const label=()=>button.textContent=model.c.scheme?'▧　Изменить схему · '+schemeSummary(model.c.scheme):'＋  Добавить схему территории';
+ label();
+ button.onclick=async()=>{
+   try{
+    const origin=parseCoordinates(f.elements.coords.value);
+    await loadLeaflet();if(editDraft!==model||!button.isConnected)return;
+    schemeMap({c:{...origin,name:f.elements.name.value,scheme:model.c.scheme},me:pos,tiles,save:raw=>{
+      if(model!==editDraft)return false;
+      if(raw===(model.c.scheme||''))return model.local?.flush()??true;
+      if(raw)model.c.scheme=raw;else delete model.c.scheme;
+      label();model.local?.change();return model.local?.flush()??true;
+    }});
+   }catch(e){fail(e)}
+ };
+}
+function noticesEnabled(){
+ try{return localStorage.getItem('rm-hints:'+state.user.uid)!=='off'}catch{return false}
+}
 function visitButton(p){
- if(!extended)return "";
+ if(!extended)return planLink(p.content);
  const c=p.content,ago=Date.now()-Date.parse(c.checkedAt);
  const pending=state.requests.some(r=>r.pointId===p.id&&r.status==='pending'&&r.after.checkedAt!==c.checkedAt);
  return '<div class="check-row">'+(R().edit?'<button type="button" class="ghost" data-checkin="'+esc(p.id)+'" '+(pending||ago<86400000?'disabled':'')+'>'+(pending?'На проверке':ago<86400000?'✓ Подтверждено':'◎ Я здесь')+'</button>':'')+
@@ -502,7 +529,7 @@ function outboxPage(){
    '<small>'+esc(fmtDate(job.updated))+' · '+(q.publish?'Публикация':'На согласование')+'</small>'+
    '<p class="badge pending">'+(working?'Отправляем…':esc(q.issue||'Сохранено на устройстве'))+'</p>'+
    (job.base?'<details><summary>Сравнить с исходной точкой</summary>'+compareCards({before:job.base.content,after:c})+'</details>':'')+
-   '<details><summary>Посмотреть данные</summary><p class="list-note">'+esc(description(c))+'</p>'+photoGrid(c)+(job.comment?'<p>'+esc(job.comment)+'</p>':'')+'</details>'+
+   '<details><summary>Посмотреть данные</summary><p class="list-note">'+esc(description(c))+'</p>'+photoGrid(c)+planLink(c)+(job.comment?'<p>'+esc(job.comment)+'</p>':'')+'</details>'+
    (job.base&&q.next===null&&state.points.some(p=>p.id===job.base.id)?'<button class="blue" data-point="'+esc(job.base.id)+'">Открыть текущую точку</button>':'')+
    '<div class="point-manage"><button class="primary" data-retry-point="'+esc(job.id)+'" '+(working||!R()[job.base?'edit':'add']?'disabled':'')+'>Повторить</button>'+
    '<button class="ghost danger" data-drop-point="'+esc(job.id)+'" '+(working?'disabled':'')+'>Удалить из очереди</button></div></section>';
@@ -646,7 +673,7 @@ function compareCards(r){
   return obj;
  };
  const before=pairs(r.before),after=pairs(r.after);
- const card=(c,values,title)=>'<article class="card pad"><strong>'+title+'</strong>'+Object.entries(values).map(([k,v])=>'<div class="'+(before[k]!==after[k]?'changed':'')+'"><small>'+esc(k)+'</small>'+esc(v||'—')+'</div>').join('')+photoGrid(c)+'</article>';
+ const card=(c,values,title)=>'<article class="card pad"><strong>'+title+'</strong>'+Object.entries(values).map(([k,v])=>'<div class="'+(before[k]!==after[k]?'changed':'')+'"><small>'+esc(k)+'</small>'+esc(v||'—')+'</div>').join('')+photoGrid(c)+planLink(c)+'</article>';
  return '<div class="road-compare">'+(r.before?card(r.before,before,'Было'):'')+card(r.after,after,'Предложено')+'</div>';
 }
 const onMap=kind=>kind==='near'?nearMode==='map':kind==='points'&&listMode==='map';
@@ -1201,6 +1228,7 @@ function form(category, existing = null, request = null, draft = null, record=nu
           '</textarea>',
       ) +
       '<div id="suggestions"></div><section id="photo-editor"><label class="photo-pick ghost">＋ Добавить фото <span id="road-count" aria-live="polite"></span><input aria-label="Добавить фото" id="road-images" type="file" accept="image/*" multiple></label><div class="road-photos" id="road-gallery"></div><small>До трёх снимков. После публикации их увидят участники. Не добавляйте фото документов и личных данных.</small></section>' +
+      '<button class="scheme-link" type="button" id="scheme-edit">Добавить схему территории</button>'+
       (request || R().publish
         ? ''
         : field(
@@ -1224,7 +1252,7 @@ function form(category, existing = null, request = null, draft = null, record=nu
     $('#coord-tools').append(note);
   }
   $('#open-place').onclick=()=>{const box=$('#road-lookup');box.hidden=!box.hidden;if(!box.hidden)$('#road-query').focus()};
-  attachGallery();locateInForm();suggestForm(record?.suggestions);setupCoordinates(record?record.confirmed:existing||request);
+  planEditor();attachGallery();locateInForm();suggestForm(record?.suggestions);setupCoordinates(record?record.confirmed:existing||request);
   if(canDraft)bindDraft(record,draft);
 }
 function setupCoordinates(saved){
@@ -1435,7 +1463,7 @@ function recoverPreview(id){
  const queued=local.pending||local.draft||state.requests.some(r=>r.status==='pending'&&r.pointId===h.pointId);
  const heading=trash?'Вернуть точку на карту?':'Вернуть версию?';
  modal(heading,'<p class="tiny">'+(trash?'Удаление':h.before?'До изменения':'Версия')+' · '+esc(fmtDate(h.createdAt))+' · '+esc(h.actorName)+'</p>'+
- (trash?'<div class="card pad"><p class="list-note">'+esc(description(c,{coordinates:true}))+'</p>'+photoGrid(c)+'</div>':compareCards({before:p.content,after:c}))+
+ (trash?'<div class="card pad"><p class="list-note">'+esc(description(c,{coordinates:true}))+'</p>'+photoGrid(c)+planLink(c)+'</div>':compareCards({before:p.content,after:c}))+
  '<p>'+(trash?'Точка вернётся под прежним идентификатором. История сохранится.':'Эту версию увидят все. Текущие данные останутся в истории.')+'</p>'+
  (queued?'<p class="note">Есть черновик или ожидающая правка. После возврата проверьте её заново.</p>':'')+
  '<div class="point-manage"><button class="ghost" id="cancel-recover">Отмена</button><button class="primary" id="confirm-recover">Восстановить</button></div><p role="status" id="recover-status"></p>');
@@ -1846,7 +1874,7 @@ function settings() {
     esc(state.member.publicMap?'Общедоступная карта':ROLE_LABEL[state.member.role]) +
     '</span></div><p class="tiny">' +
     esc(state.user?.email || '') +
-    '</p></div>'+navChoices(state.user.uid,R().copy)+'<div class="section-title">Тема</div><div class="card">' +
+    '</p></div>'+navChoices(state.user.uid,R().copy)+'<label class="my-layer arrival-pref"><input type="checkbox" id="rm-hints" '+(noticesEnabled()?'checked':'')+'><span>Я на месте<small>Подсказки после остановки. GPS используется только на открытой карте с вашим разрешением.</small></span></label>'+'<div class="section-title">Тема</div><div class="card">' +
     [
       ['system', 'Системная'],
       ['light', 'Светлая'],
@@ -2063,6 +2091,10 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.disabled) return;
   const d = b.dataset;
+  if(d.plan){
+    const c={name:d.company,scheme:d.plan,lat:+d.plat,lng:+d.plng,canCopy:R().copy};
+    loadLeaflet().then(()=>{if(b.isConnected&&R().active)schemeMap({c,tiles,me:pos})}).catch(fail);return;
+  }
   if(d.recover)return recoverPreview(d.recover);
   if(d.retryPoint||d.dropPoint)return queueAction(d);
   if(d.resume||d.discard)return draftAction(d);
@@ -2347,6 +2379,10 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   const t = e.target;
+  if(t.id==='rm-hints'){
+   try{localStorage.setItem('rm-hints:'+state.user.uid,t.checked?'on':'off');notify('Настройка сохранена')}
+   catch{t.checked=!t.checked;notify('Не удалось сохранить настройку')}return;
+  }
   if(t.name==='always'){
     for(const input of t.closest('.hours-editor').querySelectorAll('input[type=time]'))input.disabled=t.checked;
     suggestForm();return;
@@ -2662,7 +2698,7 @@ function quick(req) {
  <div class="request-head"><span class="badge pending">${r.kind === 'new' ? 'Новая точка' : 'Правка'}</span><b>Осталось · ${queue.length}</b></div>
  <h2>${esc(r.after.name)}</h2><p>${esc(titleOf(r.after.category))} · ${esc(formatCoordinates(r.after))}</p>
  <small>${esc(r.authorName)} · ${fmtDate(r.createdAt)}</small>
- <p>${esc(r.comment)}</p>${photoGrid(r.after)}<div class="changes">${r.kind === 'new' ? esc(description(r.after)) : requestDiff(r)}</div>
+ <p>${esc(r.comment)}</p>${photoGrid(r.after)}${planLink(r.after)}<div class="changes">${r.kind === 'new' ? esc(description(r.after)) : requestDiff(r)}</div>
  <div class="split"><button class="ghost" data-request="${esc(r.id)}">Подробнее</button><button class="ghost" data-fix="${esc(r.id)}">Исправить</button></div>
  <div class="split"><button class="danger-btn" data-vote="no">✕ Отклонить</button><button class="primary" data-vote="yes">✓ Одобрить</button></div>
  <button class="blue wide" data-action="skip">← Нет · Пропустить · Да →</button></section>`;
@@ -3022,6 +3058,8 @@ function filteredMap(layerSet){
 function mountExplorer(root){
  explorer?.destroy();
  explorer=exploreView({
+ arrival:(box,points,available)=>noticesEnabled()&&navigator.geolocation?arrival({box,uid:state.user.uid,points,available:()=>available()&&!$('#dialog').open&&!document.querySelector('.scheme-map[open]'),open:details,
+ questions:p=>state.requests.some(r=>r.pointId===p.id&&r.status==='pending')||localEdit(p.id).pending?[]:gaps(clarificationContent(p))}):null,
  root,fieldFilter,changeRule:(id,value)=>{if(id==='layer')criteria=value?{layer:value}:{};else criteria[id]=value},trip:p=>tripButtons(p,R(),state.user.uid,esc),glyph,visit,favoritesButton,visitButton,memory:mapMemory,leaflet:loadLeaflet,tiles,searchBox,layers:mapLayers,position:pos,esc,details,notify,
  rights:R,add:addFromMap,placePin:beginDraft,edit:p=>{if(R().edit)form('',p)},
  locate:v=>{pos=v},allowed:()=>R().share,changed:searchChanged,hint:renderCityHint,isCity:v=>!!currentCity(v),resolve:resolveCity,

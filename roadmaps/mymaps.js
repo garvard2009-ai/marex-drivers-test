@@ -1,5 +1,5 @@
 import { hoursLabel, LAYERS, isParking, hasHours, isLoading, categoryFields, FACILITIES, TRI_LABEL,
-  splitAddressNote, addressText, clearNoteMarkup, notePhotoURLs, formatCoordinates } from './core.js?v=17';
+  splitAddressNote, addressText, clearNoteMarkup, notePhotoURLs, formatCoordinates } from './core.js?v=22';
 
 const words = {
   'Туалет': /(?:^|[^\p{L}])(?:wc|туалет(?:а|ы|ом|ов)?|сануз(?:ел|ла))(?=$|[^\p{L}])/iu,

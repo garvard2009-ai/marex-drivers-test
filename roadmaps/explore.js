@@ -1,13 +1,14 @@
 // Independent map workspace. Every edit still goes through the normal point form.
-export function exploreView({root,trip,fieldFilter,changeRule,leaflet,tiles,searchBox,layers,getItems,position,esc,label,place,summary,details,share,resolve,changed,hint,isCity,notify,locate,allowed,rights,edit,add,placePin,glyph,visit,favoritesButton,visitButton,memory}){
+export function exploreView({root,trip,fieldFilter,changeRule,leaflet,tiles,searchBox,layers,getItems,position,esc,label,place,summary,details,share,resolve,changed,hint,isCity,notify,locate,allowed,rights,edit,add,placePin,glyph,visit,favoritesButton,visitButton,memory,arrival}){
  let placing=false,awaitingId='',gpsToken=0;
  let observer,map,pins,chosen='',rows=[],layer=memory?.layers?new Set(memory.layers):null,value=memory?.query||'',limit=8,focusIndex=-1,closed=false,me=position;
  root.innerHTML='<section class="near-shell explorer"><div id="map" class="map-box">Загружаем карту…</div>'+
  '<div class="explore-top">'+searchBox('explore-search',value)+
  '<div class="explore-results" hidden></div></div>'+
  '<button class="layer-toggle" aria-label="Слои карты" aria-expanded="false"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7 12 2 22 7 12 12Z M2 12 12 17 22 12 M2 17 12 22 22 17"/></svg><small></small></button><section class="road-picker" hidden><div class="request-head"><strong>Слои карты</strong><button class="blue done">Готово</button></div><div class="road-chips"></div><div class="rule-filter"></div></section>'+
- '<div class="explore-bottom"><div class="explore-buttons"><button class="exp-locate" aria-label="Моя позиция">◎</button>'+(rights().add?'<button class="exp-add" aria-label="Добавить точку">＋</button>':'')+'</div><div class="exp-place" hidden></div></div></section>';
+ '<div class="explore-bottom"><div class="explore-buttons"><button class="exp-locate" aria-label="Моя позиция">◎</button>'+(rights().add?'<button class="exp-add" aria-label="Добавить точку">＋</button>':'')+'</div><div class="visit-hint" hidden><button class="visit-link"><strong></strong><small></small></button><button class="visit-hide" aria-label="Скрыть напоминание">×</button></div><div class="exp-place" hidden></div></div></section>';
  const el=s=>root.querySelector(s),field=el('#explore-search'),list=el('.explore-results'),card=el('.exp-place'),chips=el('.road-chips'),target=el('#map');
+ let nearby;
  const viewport=window.visualViewport;
  function keyboard(){
    if(closed)return;
@@ -102,7 +103,7 @@ export function exploreView({root,trip,fieldFilter,changeRule,leaflet,tiles,sear
      if(!layer.size){layer=null;changeRule('layer','')}
    }
    const empty=!rows.length;rows=getItems(value,layer);if(!keepView&&empty&&rows.length&&map&&!me&&!memory?.center&&!value&&!placing)fit();hint(value);
-   drawChips();
+   drawChips();nearby?.refresh();
    if(awaitingId&&rows.some(r=>r.p.id===awaitingId)){chosen=awaitingId;awaitingId=''}
    if(adjust&&!placing)fit();
    if(chosen)pick(chosen,false);else if(!list.hidden||(adjust&&isCity(value)&&!placing))showList();
@@ -163,8 +164,9 @@ export function exploreView({root,trip,fieldFilter,changeRule,leaflet,tiles,sear
  el('.exp-locate').onclick=()=>{
    const ticket=++gpsToken;
    if(!navigator.geolocation)return notify('Геолокация недоступна');
-   navigator.geolocation.getCurrentPosition(r=>{if(closed||ticket!==gpsToken)return;me={lat:r.coords.latitude,lng:r.coords.longitude};locate(me);closeList();hideCard();menu(false);if(map){const level=Math.max(17,map.getZoom());map.flyTo(me,level,{duration:.7})}paint()},()=>{if(!closed)notify('Нет доступа к GPS. Поиск работает без него.')},{timeout:12000,enableHighAccuracy:true,maximumAge:0});
+   navigator.geolocation.getCurrentPosition(r=>{if(closed||ticket!==gpsToken)return;me={lat:r.coords.latitude,lng:r.coords.longitude};locate(me);nearby?.manual(r.coords);closeList();hideCard();menu(false);if(map){const level=Math.max(17,map.getZoom());map.flyTo(me,level,{duration:.7})}paint()},()=>{if(!closed)notify('Нет доступа к GPS. Поиск работает без него.')},{timeout:12000,enableHighAccuracy:true,maximumAge:0});
  };
+ nearby=arrival?.(el('.visit-hint'),()=>rows.map(r=>r.p),()=>!closed&&!placing&&!chosen&&!value&&list.hidden&&picker.hidden&&document.activeElement!==field);
  refresh();
  leaflet().then(()=>{
    if(closed||!target.isConnected)return;
@@ -208,5 +210,5 @@ export function exploreView({root,trip,fieldFilter,changeRule,leaflet,tiles,sear
    if(!rows.some(r=>r.p.id===id)){changeRule('layer','');layer=null;value='';field.value='';changed('');refresh()}
    menu(false);pick(id);
  }
- return {memory:()=>({center:map?.getCenter(),zoom:map?.getZoom(),layers:layer?[...layer]:null,query:value}),reloadTiles(){map?.eachLayer(l=>{if(l instanceof L.TileLayer)l.redraw()})},go,refresh,pinMode,saved,markMe(point){me=point;paint()},layer:()=>layer?.size===1?[...layer][0]:'',value:()=>value,destroy(){closed=true;viewport?.removeEventListener("resize",keyboard);observer?.disconnect();map?.remove();map=null}};
+ return {memory:()=>({center:map?.getCenter(),zoom:map?.getZoom(),layers:layer?[...layer]:null,query:value}),reloadTiles(){map?.eachLayer(l=>{if(l instanceof L.TileLayer)l.redraw()})},go,refresh,pinMode,saved,markMe(point){me=point;paint()},layer:()=>layer?.size===1?[...layer][0]:'',value:()=>value,destroy(){closed=true;nearby?.destroy();viewport?.removeEventListener("resize",keyboard);observer?.disconnect();map?.remove();map=null}};
 }

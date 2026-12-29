@@ -1,9 +1,9 @@
 import {count,explain} from './services.js?v=13';
 import {storage,mergeRows,visiblePoints,cursor} from './sync.js?v=13';
-import {permit} from './driver-tools.js?v=17';
+import {permit} from './driver-tools.js?v=22';
 import {extended} from './fields.js?v=13';
-import {publishContent} from './road.js?v=17';
-import { LAYERS, applyLayers, parseImport, prepareImport } from './core.js?v=17';
+import {publishContent} from './road.js?v=22';
+import { LAYERS, applyLayers, parseImport, prepareImport } from './core.js?v=22';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js';
 import {
   getAuth,
@@ -43,7 +43,7 @@ import {
   validId,
   id,
   contentEquals,
-} from './core.js?v=17';
+} from './core.js?v=22';
 let auth,
   db,
   current = null,
