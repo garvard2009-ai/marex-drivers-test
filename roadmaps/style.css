@@ -1298,7 +1298,10 @@ h1,.summary h1{font-size:20px;letter-spacing:-.35px;font-weight:600}
 #layer-fields .choice{padding:2px;border-radius:22px;gap:1px}
 #layer-fields .choice span{display:grid;place-items:center;font-size:13px;min-height:36px;padding:3px 1px;border-radius:22px}
 #layer-fields .choice input:checked+span{background:var(--blueSoft);color:var(--blue)}
-#point-form button[type=submit]{position:sticky;bottom:4px;box-shadow:0 0 0 5px var(--bg);z-index:1}
+#point-form button[type=submit]{display:block;position:static;margin:10px 0 0;white-space:normal;overflow-wrap:anywhere;min-height:44px}
+#point-form{padding-bottom:env(safe-area-inset-bottom,0px)}
+#point-form #point-error{margin:8px 0;padding:10px 12px;border:1px solid currentColor;border-radius:12px;font-size:14px;overflow-wrap:anywhere}
+#point-form :is(.photo-pick,#scheme-edit,#editor-plan){scroll-margin-block:65px 12px}
 #review section{margin:8px 0}
 .suggestion{display:flex;align-items:center;gap:9px;border-bottom:1px solid var(--line);padding:7px 0;min-height:43px;font-size:14px}
 .suggestion input[type=checkbox]{width:21px;height:21px;flex:none;accent-color:var(--blue)}

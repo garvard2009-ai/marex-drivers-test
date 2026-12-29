@@ -1332,7 +1332,7 @@ function form(category, existing = null, request = null, draft = null, record=nu
         : R().publish
           ? 'Изменение опубликуется непосредственно.'
           : 'Точка или правка появится после утверждения.') +
-      '</p><button class="primary wide" type="submit">' +
+      '</p><p id="point-error" class="danger" role="alert" hidden></p><button class="primary wide" type="submit">' +
       (request ? 'Утвердить с правками' : R().publish ? (existing?'Сохранить':'Опубликовать точку') : 'Отправить на проверку') +
       '</button></form>',
   );
@@ -2348,6 +2348,8 @@ function deleteConfirm(ids) {
 }
 async function run(fn, button) {
   if (busy) return;
+  const message=button?.form?.id==='point-form'?button.form.querySelector('#point-error'):null;
+  if(message){message.hidden=true;message.textContent=''}
   busy = true;
   const old = button?.textContent;
   if (button) {
@@ -2357,7 +2359,11 @@ async function run(fn, button) {
   try {
     await fn();
   } catch (e) {
-    fail(e);
+    if(message?.isConnected){
+      message.textContent=explain(e);
+      message.hidden=false;
+      message.scrollIntoView({block:'nearest'});
+    }else fail(e);
   } finally {
     busy = false;
     if (button?.isConnected) {
