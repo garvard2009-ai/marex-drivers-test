@@ -1745,3 +1745,13 @@ dialog.scheme-map[open]{inset:0;display:grid;grid-template-rows:auto minmax(0,1f
 #point-form[data-step="4"] .guide-first{animation:guideFocus 2s ease-out;border-radius:12px}
 @keyframes guideFocus{from{box-shadow:0 0 0 2px var(--blue)}to{box-shadow:0 0 0 2px transparent}}
 @media(prefers-reduced-motion:reduce){#point-form[data-step="4"] .guide-first{animation:none}}
+.explorer>.main-base{position:absolute;top:69px;left:12px;z-index:3}
+.main-base .base-switch{background:var(--surface);box-shadow:0 2px 9px #102a4633}
+.main-base .base-switch button{min-height:39px;padding:4px 13px}
+.explorer>.main-base small,.explorer:has(.explore-results:not([hidden]),.road-picker:not([hidden]))>.main-base{display:none}
+#workspace .explorer:has(#city-hint:not(:empty))>.main-base{top:116px}
+@media(min-width:740px){.explorer>.main-base{left:auto;right:72px;top:12px}}
+.explorer.placing>.main-base{top:10px!important;left:10px;right:auto}
+#editor-plan:empty{display:none}
+#editor-plan .plan25 button{height:auto;white-space:normal}
+#dialog .plan25 svg{display:block;width:100%;height:auto;max-height:335px}

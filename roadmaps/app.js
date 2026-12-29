@@ -16,7 +16,7 @@ import {monitor,count,explain,geoLimit,usage} from './services.js?v=13';
 import {duplicates,localList,permit,gpsPosition,checkVisit} from './driver-tools.js?v=24';
 import {missingFields,gaps,activity,week,picture,publishContent} from './road.js?v=24';
 import {searchAddress,clearAddressSearch} from './address-search.js?v=13';
-import {exploreView} from './explore.js?v=25';
+import {exploreView} from './explore.js?v=28';
 import names from './gazetteer.js?v=roadcities4';
 import {lookup,pair,fold} from './finder.js?v=24';
 import {belgianName,cityTest,cityPrefix,inKontich,localCity,cityOptions,cityShape} from './cities.js?v=13';
@@ -400,17 +400,26 @@ function planLink(c){
 function planEditor(){
  const f=$('#point-form'),model=editDraft,button=$('#scheme-edit');
  const label=()=>button.textContent=model.c.scheme?'▧　Изменить схему · '+schemeSummary(model.c.scheme):'＋  Добавить схему территории';
- label();
+ function redraw(){
+   if(editDraft!==model)return;
+   const box=$('#editor-plan');
+   let origin=model.c;
+   try{origin=parseCoordinates(f.elements.coords.value)}catch{}
+   box.innerHTML=model.c.scheme?planPreview({...origin,name:f.elements.name.value,scheme:model.c.scheme},esc):'';
+ }
+ model.previewPlan=redraw;
+ label();redraw();
  button.onclick=async()=>{
    try{
     const origin=parseCoordinates(f.elements.coords.value);
     await loadLeaflet();if(editDraft!==model||!button.isConnected)return;
-    schemeMap({c:{...origin,name:f.elements.name.value,scheme:model.c.scheme},me:pos,tiles,save:raw=>{
+     schemeMap({c:{...origin,name:f.elements.name.value,scheme:model.c.scheme},me:pos,tiles,save:raw=>{
       if(model!==editDraft)return false;
       if(raw===(model.c.scheme||''))return model.local?.flush()??true;
       if(raw)model.c.scheme=raw;else delete model.c.scheme;
       label();model.local?.change();return model.local?.flush()??true;
     }});
+    $('dialog.scheme-map[open]')?.addEventListener('close',redraw,{once:true});
    }catch(e){fail(e)}
  };
 }
@@ -560,7 +569,7 @@ function outboxPage(){
    '<small>'+esc(fmtDate(job.updated))+' · '+(q.publish?'Публикация':'На согласование')+'</small>'+
    '<p class="badge pending">'+(working?'Отправляем…':esc(q.issue||'Сохранено на устройстве'))+'</p>'+
    (job.base?'<details><summary>Сравнить с исходной точкой</summary>'+compareCards({before:job.base.content,after:c})+'</details>':'')+
-   '<details><summary>Посмотреть данные</summary><p class="list-note">'+esc(description(c))+'</p>'+photoGrid(c)+planLink(c)+(job.comment?'<p>'+esc(job.comment)+'</p>':'')+'</details>'+
+   planPreview(c,esc)+'<details><summary>Посмотреть данные</summary><p class="list-note">'+esc(description(c))+'</p>'+photoGrid(c)+(job.comment?'<p>'+esc(job.comment)+'</p>':'')+'</details>'+
    (job.base&&q.next===null&&state.points.some(p=>p.id===job.base.id)?'<button class="blue" data-point="'+esc(job.base.id)+'">Открыть текущую точку</button>':'')+
    '<div class="point-manage"><button class="primary" data-retry-point="'+esc(job.id)+'" '+(working||!R()[job.base?'edit':'add']?'disabled':'')+'>Повторить</button>'+
    '<button class="ghost danger" data-drop-point="'+esc(job.id)+'" '+(working?'disabled':'')+'>Удалить из очереди</button></div></section>';
@@ -1310,7 +1319,7 @@ function form(category, existing = null, request = null, draft = null, record=nu
           '</textarea>',
       ) +
       '<div id="suggestions"></div><section id="photo-editor"><label class="photo-pick ghost">＋ Добавить фото <span id="road-count" aria-live="polite"></span><input aria-label="Добавить фото" id="road-images" type="file" accept="image/*" multiple></label><div class="road-photos" id="road-gallery"></div><small>До трёх снимков. После публикации их увидят участники. Не добавляйте фото документов и личных данных.</small></section>' +
-      '<button class="scheme-link" type="button" id="scheme-edit">Добавить схему территории</button>'+
+      '<button class="scheme-link" type="button" id="scheme-edit">Добавить схему территории</button><div id="editor-plan"></div>'+
       (request || R().publish
         ? ''
         : field(
@@ -1368,7 +1377,7 @@ function guidePoint(record,seed){
   $('#dialog').scrollTop=0;$('#dialog-content .modal-body').scrollTop=0;
   if(step===3){name.focus();name.select()}
   else if(step===1&&!f.elements.coords.value)f.elements.coords.focus();
-  else if(step===4){name.blur();const first=$('#layer-fields').firstElementChild;(first||f.elements.notes.closest('.field')).classList.add('guide-first')}
+  else if(step===4){model.previewPlan();name.blur();const first=$('#layer-fields').firstElementChild;(first||f.elements.notes.closest('.field')).classList.add('guide-first')}
   if(save){model.local.change();model.local.flush()}
  }
  back.onclick=e=>{
@@ -1552,7 +1561,7 @@ function requestDetail(id) {
       labelData('Автор', r.authorName) +
       labelData('Отправлено', fmtDate(r.createdAt)) +
       labelData('Комментарий', r.comment || '—') +
-      compareCards(r)+'<h2>Изменения</h2>' +
+      compareCards(r)+planPreview(r.after,esc)+'<h2>Изменения</h2>' +
       requestDiff(r) +
       (r.decision?.published
         ? '<h2>Правки проверяющего</h2>' + requestDiff({ before: r.after, after: r.decision.published })
@@ -2772,7 +2781,7 @@ document.addEventListener('submit', (e) => {
       return;
     }
     const model=editDraft,existing=model.existing,view=explorer;
-    if(model.local&&!b)return;
+    if(model.local&&!b){notify('Нажмите кнопку сохранения внизу карточки');return}
     run(async () => {
       const c=collect(f);if(!duplicateOK(c,existing))return;
       if(model.local&&!activeLayers().some(l=>l.name===c.category))throw Error('Выберите действующий слой');
