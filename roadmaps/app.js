@@ -640,7 +640,7 @@ function home(){
  (R().write||count||mine.length?row('✎','Мои изменения','','changes',badge(count)):'')+
  row('▱','Слои','','layerPage','<small>'+mapLayers().length+' из '+activeLayers().length+'</small>')+
  (canManage()?row('♛','Администрирование','','admin',R().moderate?badge(state.requests.filter(r=>r.status==='pending').length):''):'')+
- '</div>'+(R().edit||canDismiss()?reminderList(taskRows()):'')+analyticsConsent()+(R().add?'<button id="add-tab" class="road-plus" data-nav="add" aria-label="Добавить точку">＋</button>':'');
+ '</div>'+(R().edit||canDismiss()?reminderList(taskRows()):'')+(R().add?'<button id="add-tab" class="road-plus" data-nav="add" aria-label="Добавить точку">＋</button>':'');
 }
 const changePages=['drafts','outbox','mine','published','rejected'];
 function tabBar(entries,selected){
@@ -1906,10 +1906,6 @@ function syncConsent(){
  metrics.account(R().active&&!state.member?.publicMap?state.user?.uid:null);
 }
 const disclosure='Владелец увидит ID аккаунта, время входа, примерное активное время и счётчики действий. Без GPS, названий точек и текста поиска. Участие добровольное. Отключить на этом устройстве можно в профиле в разделе «Хранение данных».';
-function analyticsConsent(){
- if(state.member?.publicMap||choice(state.user.uid))return '';
- return '<section class="card pad"><strong>Помочь улучшить RoadMaps?</strong><p class="tiny">'+disclosure+'</p><div class="tabs24"><button data-opt-in="no">Отказаться</button><button data-opt-in="yes">Разрешить</button></div></section>';
-}
 function chooseMetrics(on){
  try{setChoice(state.user.uid,on);syncConsent();render();notify(on?'Статистика включена':'Статистика отключена')}
  catch{render();notify('Не удалось сохранить выбор на устройстве')}
@@ -2372,7 +2368,6 @@ document.addEventListener('click', (e) => {
       for(const k of Object.keys(adminPermissions))f.elements[k].checked=k==='publish';
       notify('Проверьте права и нажмите «Сохранить доступ»');return;
     }
-    if(d.optIn)return chooseMetrics(d.optIn==='yes');
     if('loadVisits' in d&&page==='stats')return loadVisits();
     if(d.days&&R().stats&&page==='stats'&&[1,7,30].includes(+d.days)){period=+d.days;render();return}
     if(d.personal)return personalTransfer(d.personal);
